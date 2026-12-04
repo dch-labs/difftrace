@@ -609,12 +609,19 @@ impl Tool for OutlineAtHead {
                 return Ok(ToolOutput::success(refusal));
             }
             let Some(recipe) = outline::recipe_for(path) else {
-                let extension = path
-                    .rsplit_once('.')
-                    .map_or("?", |(_, extension)| extension);
-                record_gap(&gaps, &format!("outline: no recipe for .{extension}"));
+                let (scope, gap) = match path.rsplit_once('.') {
+                    Some((_, extension)) => (
+                        format!(".{extension} files"),
+                        format!("outline: no recipe for .{extension}"),
+                    ),
+                    None => (
+                        "a file without an extension".to_owned(),
+                        "outline: no recipe for a file without an extension".to_owned(),
+                    ),
+                };
+                record_gap(&gaps, &gap);
                 return Ok(ToolOutput::success(format!(
-                    "outline unavailable for {path}: no recipe for .{extension} files"
+                    "outline unavailable for {path}: no recipe for {scope}"
                 )));
             };
             match gateway.read_file_at_head(path) {
@@ -1452,12 +1459,20 @@ mod tests {
             text, "outline unavailable for src/app.py: no recipe for .py files",
             "the tool answers, it never errors the round"
         );
+        let bare = call_text(&registry, "outline_at_head", json!({"path": "Makefile"})).await?;
+        assert_eq!(
+            bare, "outline unavailable for Makefile: no recipe for a file without an extension",
+            "an extension-less file names its lack of a recipe, not a placeholder"
+        );
         assert_eq!(
             *gaps
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
-            std::collections::BTreeSet::from(["outline: no recipe for .py".to_owned()]),
-            "the unavailable recipe is recorded per run"
+            std::collections::BTreeSet::from([
+                "outline: no recipe for .py".to_owned(),
+                "outline: no recipe for a file without an extension".to_owned()
+            ]),
+            "the unavailable recipes are recorded per run"
         );
         Ok(())
     }
