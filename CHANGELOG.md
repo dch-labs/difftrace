@@ -13,7 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   tools beside the read and search at head, closing the evidence gap
   the 2026-11-01 CodeRabbit comparison exposed: `outline_at_head`
   (kind, name and line span per symbol — Rust behind a per-language
-  recipe seam, a hand-rolled scanner so the crate keeps its dependency
+  recipe seam, a hand-rolled scanner that reads raw strings with or
+  without hashes, byte raw strings, raw identifiers such as `r#match`
+  and escaped newlines correctly, so the crate keeps its dependency
   floor; a language without a recipe answers unavailable and is
   recorded in the report's `tools_unavailable`), `read_file_at_base`
   and `search_at_base` (the pinned range's base, never a mutable
@@ -195,7 +197,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   region file (its exact name or basename qualifies even without an
   extension, so `Makefile:12` cites a region `build/Makefile`); a
   bare range with no file context must lie wholly inside the region
-  span, a digit run that runs into a word (`80x24`) is not a cite, an
+  span while a cited range anchors by overlapping the region, interior
+  lines included, so `a.rs:2-5` still cites a region spanning 3-4; a
+  digit run that runs into a word (`80x24`) is not a cite, an
   upper endpoint that overflows a line number rejects the range,
   `L2 norm` in free prose is not a cite, a call's parenthesis is not a
   line reference (`Rgb(40,42,54)` never anchors), and a mechanism that

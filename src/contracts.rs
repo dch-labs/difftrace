@@ -690,16 +690,39 @@ pub enum FindingFailure {
 }
 
 fn mechanism_cites_region(mechanism: &str, region: &Region, authority: &CiteAuthority<'_>) -> bool {
-    mine_region_cites(mechanism, region)
-        .into_iter()
-        .any(|cite| {
-            let inside_span = cite.file == region.file
-                && cite.line >= region.start
-                && cite.line <= region.end
-                && authority.admits(region, &cite);
-            inside_span
-                || (cite.file == region.file && authority.served_admits(&cite.file, cite.line))
-        })
+    region_spans(mechanism, region)
+        .iter()
+        .any(|span| span_anchors(span, region, authority))
+}
+
+// A cited range counts as a whole: it anchors when it overlaps the
+// region and some line of the overlap is admitted — so an added line
+// strictly inside a range that straddles the region still anchors — or
+// when a served window overlaps it anywhere. Interior lines are tested
+// against the authority, never materialised as cites.
+fn span_anchors(span: &Span, region: &Region, authority: &CiteAuthority<'_>) -> bool {
+    if span.file != region.file {
+        return false;
+    }
+    let served = authority.served.get(&span.file).is_some_and(|windows| {
+        windows
+            .iter()
+            .any(|(lo, hi)| *lo <= span.hi && *hi >= span.lo)
+    });
+    if served {
+        return true;
+    }
+    let lo = span.lo.max(region.start);
+    let hi = span.hi.min(region.end);
+    (lo..=hi).any(|line| {
+        authority.admits(
+            region,
+            &Cite {
+                file: span.file.clone(),
+                line,
+            },
+        )
+    })
 }
 
 #[derive(Default)]
@@ -1003,6 +1026,24 @@ fn resolve_path(path: &str, region: &Region) -> Option<String> {
         .then(|| region.file.clone())
 }
 
+#[derive(PartialEq, Eq)]
+struct Span {
+    file: String,
+    lo: u32,
+    hi: u32,
+}
+
+fn push_span(spans: &mut Vec<Span>, file: &str, lo: u32, hi: Option<u32>) {
+    let span = Span {
+        file: file.to_owned(),
+        lo,
+        hi: hi.unwrap_or(lo),
+    };
+    if !spans.contains(&span) {
+        spans.push(span);
+    }
+}
+
 fn file_cites(file: &str, lo: u32, hi: Option<u32>, out: &mut Vec<Cite>) {
     push_unique(
         out,
@@ -1033,11 +1074,19 @@ pub fn mine_cites(mechanism: &str) -> Vec<Cite> {
 
 #[must_use]
 pub fn mine_region_cites(mechanism: &str, region: &Region) -> Vec<Cite> {
-    let scanned = scan(mechanism, Some(region.file.as_str()));
     let mut out = Vec::new();
+    for span in region_spans(mechanism, region) {
+        file_cites(&span.file, span.lo, Some(span.hi), &mut out);
+    }
+    out
+}
+
+fn region_spans(mechanism: &str, region: &Region) -> Vec<Span> {
+    let scanned = scan(mechanism, Some(region.file.as_str()));
+    let mut spans = Vec::new();
     for found in scanned.paths {
         if let Some(file) = resolve_path(&found.path, region) {
-            file_cites(&file, found.lo, found.hi, &mut out);
+            push_span(&mut spans, &file, found.lo, found.hi);
         }
     }
     for found in scanned.bares {
@@ -1052,10 +1101,10 @@ pub fn mine_region_cites(mechanism: &str, region: &Region) -> Vec<Cite> {
             None => Some(region.file.clone()),
         };
         if let Some(file) = file {
-            file_cites(&file, found.lo, found.hi, &mut out);
+            push_span(&mut spans, &file, found.lo, found.hi);
         }
     }
-    out
+    spans
 }
 
 #[cfg(test)]
@@ -1776,6 +1825,42 @@ mod validation_tests {
             Err(FindingFailure::Weaken(
                 DropReason::MechanismCitesNoRegionLine
             ))
+        );
+    }
+
+    #[test]
+    fn a_range_anchors_by_overlapping_the_region_even_when_both_ends_sit_outside() {
+        let (index, _, _) = setup_span();
+        let region = Region {
+            file: "src/a.rs".to_owned(),
+            start: 3,
+            end: 4,
+            kind: RegionKind::Added,
+        };
+        assert_eq!(
+            anchored("a.rs:2-5 covers the guard", &index, &region, &SERVED),
+            Ok(()),
+            "the added lines inside the straddling range anchor it"
+        );
+        assert_eq!(
+            anchored("a.rs:6-9 misses the guard", &index, &region, &SERVED),
+            Err(FindingFailure::Weaken(
+                DropReason::MechanismCitesNoRegionLine
+            )),
+            "a range that never reaches the region anchors nothing"
+        );
+        let served: ServedReads = BTreeMap::from([("src/a.rs".to_owned(), vec![(10, 20)])]);
+        assert_eq!(
+            anchored("a.rs:9-12 leaks", &index, &region, &served),
+            Ok(()),
+            "a served window that overlaps the range anchors it outside the region"
+        );
+        assert_eq!(
+            anchored("a.rs:21-22 leaks", &index, &region, &served),
+            Err(FindingFailure::Weaken(
+                DropReason::MechanismCitesNoRegionLine
+            )),
+            "a range past every served window anchors nothing"
         );
     }
 

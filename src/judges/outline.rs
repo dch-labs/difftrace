@@ -120,7 +120,12 @@ fn lex(source: &str) -> Vec<Tok> {
                 while let Some(next) = at(&chars, k) {
                     k = k.saturating_add(1);
                     match next {
-                        '\\' => k = k.saturating_add(1),
+                        '\\' => {
+                            if at(&chars, k) == Some('\n') {
+                                line = line.saturating_add(1);
+                            }
+                            k = k.saturating_add(1);
+                        }
                         '\n' => line = line.saturating_add(1),
                         '"' => break,
                         _ => {}
@@ -128,7 +133,10 @@ fn lex(source: &str) -> Vec<Tok> {
                 }
             }
             'r' | 'b' if raw_string_ahead(&chars, k) => {
-                let hashes = hashes_after(&chars, k.saturating_add(1));
+                let hashes = hashes_after(
+                    &chars,
+                    k.saturating_add(usize::from(c == 'b')).saturating_add(1),
+                );
                 k = k
                     .saturating_add(usize::from(c == 'b'))
                     .saturating_add(hashes)
@@ -163,6 +171,19 @@ fn lex(source: &str) -> Vec<Tok> {
                     k = k.saturating_add(1);
                 }
             }
+            'r' if ahead(&chars, k, 1) == Some('#')
+                && ahead(&chars, k, 2).is_some_and(is_word_char) =>
+            {
+                let start = k;
+                k = k.saturating_add(2);
+                while at(&chars, k).is_some_and(is_word_char) {
+                    k = k.saturating_add(1);
+                }
+                toks.push(Tok {
+                    token: Token::Word(word_chars(start, k, &chars)),
+                    line,
+                });
+            }
             c if is_word_char(c) => {
                 let start = k;
                 while at(&chars, k).is_some_and(is_word_char) {
@@ -194,11 +215,16 @@ fn hashes_after(chars: &[char], k: usize) -> usize {
 }
 
 fn raw_string_ahead(chars: &[char], k: usize) -> bool {
-    let next = ahead(chars, k, 1);
-    match at(chars, k) {
-        Some('r') => next == Some('"') || next == Some('#'),
-        _ => next == Some('r') && matches!(ahead(chars, k, 2), Some('"' | '#')),
+    let after_b = match at(chars, k) {
+        Some('r') => k,
+        Some('b') => k.saturating_add(1),
+        _ => return false,
+    };
+    if at(chars, after_b) != Some('r') {
+        return false;
     }
+    let hashes = hashes_after(chars, after_b.saturating_add(1));
+    ahead(chars, after_b, hashes.saturating_add(1)) == Some('"')
 }
 
 fn word_at(toks: &[Tok], index: usize) -> Option<&str> {
@@ -454,6 +480,50 @@ impl<T: Clone + Send> Trait for Vec<T> where T: Debug {
     fn braces_inside_comments_strings_and_char_literals_never_move_a_span() {
         let source = "fn held() {\n    let s = \"}\", c = '{', r#\"} \"#;\n    // }\n    /* } { */\n}\nfn after() {}\n";
         assert_eq!(lines(source, RUST), vec!["fn held 1-5", "fn after 6-6"]);
+    }
+
+    #[test]
+    fn a_byte_raw_string_with_hashes_keeps_its_braces_to_itself() {
+        let source = "fn held() {\n    let s = br#\"} {\"#;\n}\nfn after() {}\n";
+        assert_eq!(
+            lines(source, RUST),
+            vec!["fn held 1-3", "fn after 4-4"],
+            "the hashes are counted after the br, so the body is skipped whole"
+        );
+        let plain = "fn held() {\n    let s = r#\"} {\"#;\n}\nfn after() {}\n";
+        assert_eq!(lines(plain, RUST), vec!["fn held 1-3", "fn after 4-4"]);
+        let unhashed = "fn held() {\n    let s = br\"} {\";\n}\nfn after() {}\n";
+        assert_eq!(lines(unhashed, RUST), vec!["fn held 1-3", "fn after 4-4"]);
+    }
+
+    #[test]
+    fn a_raw_identifier_is_one_name_and_never_opens_a_string() {
+        let source =
+            "fn pick(r#match: u8) -> u8 { r#match }\nfn next() { let r#type = 3; }\nfn last() {}\n";
+        let outline = rust_outline(source);
+        assert_eq!(
+            lines(source, RUST),
+            vec!["fn pick 1-1", "fn next 2-2", "fn last 3-3"]
+        );
+        assert!(
+            !outline.iter().any(|symbol| symbol.name == "r"),
+            "r#match lexes as one identifier, not as a dangling r: {outline:?}"
+        );
+    }
+
+    #[test]
+    fn an_escaped_newline_inside_a_string_still_counts_its_line() {
+        let source = "fn a() {
+    let s = \"x\
+y\";
+}
+fn b() {}
+";
+        assert_eq!(
+            lines(source, RUST),
+            vec!["fn a 1-3", "fn b 4-4"],
+            "the continuation line is a line"
+        );
     }
 
     #[test]

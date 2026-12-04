@@ -948,7 +948,7 @@ mod tests {
             ClaimType::InDiff,
         );
         expanded.evidence = span;
-        expanded.mechanism = "a.rs:3 swaps the guard for the 2-5 block".to_owned();
+        expanded.mechanism = "a.rs:2-5 swaps the guard".to_owned();
         let reports = [report("zai:glm-5.3", vec![defect(&Finding::new(expanded))])];
         let verdict = drive(
             &reports,
@@ -981,7 +981,7 @@ mod tests {
                 line: 5,
             },
         ];
-        endpoints.mechanism = "a.rs:3 swaps the guard for the 2-5 block".to_owned();
+        endpoints.mechanism = "a.rs:2-5 swaps the guard".to_owned();
         let reports = [report(
             "zai:glm-5.3",
             vec![defect(&Finding::new(endpoints))],
