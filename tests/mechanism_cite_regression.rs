@@ -38,7 +38,9 @@ fn region(index: &DiffIndex) -> Result<Region, String> {
         .ok_or_else(|| format!("the recorded diff carries no {REGION_FILE} region"))
 }
 
-fn validate(mechanism: &str) -> Result<(Result<(), FindingFailure>, Vec<Cite>), Box<dyn Error>> {
+type Validated = (Result<(), FindingFailure>, Vec<Cite>);
+
+fn validate(mechanism: &str) -> Result<Validated, Box<dyn Error>> {
     let recorded = recorded()?;
     let index = DiffIndex::parse(DIFF)?;
     let region = region(&index)?;

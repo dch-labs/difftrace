@@ -219,7 +219,7 @@ mod tests {
         assert_eq!(first.file, "crates/dch-config/src/lib.rs");
         assert_eq!(first.line, 1232);
         assert_eq!(first.severity, Severity::Suggestion);
-        assert!(parsed.dropped.is_empty());
+        assert_eq!(parsed.dropped, Vec::<String>::new());
         Ok(())
     }
 

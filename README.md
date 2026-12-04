@@ -17,8 +17,11 @@ pairing plus inline comments on confirmed findings, re-raises replying
 into their threads, resolutions when issues retire or are rejected —
 with the standing verdict and cross-round state in one difftrace
 comment edited in place; `--actor` authorizes the comment author
-(collaborator write access or better) before anything runs. `state` and
-`eval` remain unimplemented. The exit-code contract is `0` clean, `1`
+(collaborator write access or better) before anything runs. `state
+show|reset` reads and clears the cross-round state; `eval run` drives
+the parity harness (`make eval-parity`). What remains before 0.12.0:
+the judge evidence tools (outline + base-SHA reads), the measured
+parity report and cutover, and the release cut. The exit-code contract is `0` clean, `1`
 blocking findings, `2` infrastructure failure, `3` partial round; usage
 errors (unknown flags, bad values) also exit `2`, labeled `usage error`
 on stderr so a typo never reads as a broken environment.
@@ -27,7 +30,7 @@ on stderr so a typo never reads as a broken environment.
   reference, and usage — lives on `master` and the release tags; the
   installed v1 binary keeps working.
 - **What changed here** — see `CHANGELOG.md` (`[Unreleased —
-  0.12.0-alpha.1]`).
+  0.12.0-alpha.2]`).
 - **Configuration** — layered: an explicit `--config` path (which must
   exist), else the first `.difftrace/config.toml` found walking up
   from the working directory (whole-file precedence over the global

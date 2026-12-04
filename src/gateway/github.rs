@@ -837,7 +837,7 @@ mod tests {
                 "nodes": [], "pageInfo": { "hasNextPage": true, "endCursor": "CURSOR_1" } } } } }"#,
         )?;
         let (threads, next) = own_threads_page(page, "difftrace");
-        assert!(threads.is_empty());
+        assert_eq!(threads, Vec::new());
         assert_eq!(next, Some("CURSOR_1".to_owned()));
         let truncated: ThreadsWire = serde_json::from_str(
             r#"{ "repository": { "pullRequest": { "reviewThreads": {

@@ -378,17 +378,14 @@ impl DiffIndex {
 
     #[must_use]
     pub fn added_lines(&self, file: &str) -> Vec<u32> {
-        self.files
-            .get(file)
-            .map(|entry| {
-                entry
-                    .lines
-                    .iter()
-                    .filter(|(_, kind)| **kind == LineKind::Added)
-                    .map(|(line, _)| *line)
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.files.get(file).map_or_default(|entry| {
+            entry
+                .lines
+                .iter()
+                .filter(|(_, kind)| **kind == LineKind::Added)
+                .map(|(line, _)| *line)
+                .collect()
+        })
     }
 
     #[must_use]

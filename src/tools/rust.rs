@@ -530,7 +530,7 @@ mod tests {
                 && finding.message.contains(">=2.1.0")),
             "the affected package leads the message"
         );
-        assert!(audit.parse("cargo-audit is not installed").is_empty());
+        assert_eq!(audit.parse("cargo-audit is not installed"), Vec::new());
     }
 
     #[test]

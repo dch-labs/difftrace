@@ -1031,6 +1031,7 @@ fn build_finding(region: RegionId, aspect: &str, wire: FindingWire) -> Result<Fi
     let severity: Severity = wire.severity.parse()?;
     let mut discarded_cites: usize = 0;
     let mut evidence: Vec<Cite> = Vec::new();
+    let mut ranges: Vec<Cite> = Vec::new();
     for cite in &wire.evidence {
         let Some((file, line)) = cite.rsplit_once(':') else {
             if cite.chars().any(|c: char| c.is_ascii_digit()) {
@@ -1040,18 +1041,22 @@ fn build_finding(region: RegionId, aspect: &str, wire: FindingWire) -> Result<Fi
         };
         let file = file.trim();
         match parse_line_span(line) {
-            Some((lo, hi)) if !file.is_empty() => {
-                evidence.push(Cite {
+            Some((lo, Some(hi))) if !file.is_empty() => {
+                ranges.push(Cite {
                     file: file.to_owned(),
                     line: lo,
                 });
-                if let Some(hi) = hi.filter(|hi| *hi != lo) {
-                    evidence.push(Cite {
+                if hi != lo {
+                    ranges.push(Cite {
                         file: file.to_owned(),
                         line: hi,
                     });
                 }
             }
+            Some((lo, None)) if !file.is_empty() => evidence.push(Cite {
+                file: file.to_owned(),
+                line: lo,
+            }),
             _ => {
                 if !file.is_empty() {
                     discarded_cites = discarded_cites.saturating_add(1);
@@ -1059,6 +1064,7 @@ fn build_finding(region: RegionId, aspect: &str, wire: FindingWire) -> Result<Fi
             }
         }
     }
+    evidence.extend(ranges);
     let mut finding = Finding::new(FindingDraft {
         region,
         aspect: AspectId(aspect.to_owned()),
@@ -2271,6 +2277,45 @@ mod tests {
     }
 
     #[test]
+    fn a_supporting_range_never_takes_the_identity_anchor() -> Result<(), String> {
+        let wire = FindingWire {
+            title: "The guard is dropped too early".to_owned(),
+            mechanism: "the lock falls out of scope before the write".to_owned(),
+            claim: "in-diff".to_owned(),
+            severity: "warning".to_owned(),
+            evidence: vec![
+                "src/other.rs:9-12".to_owned(),
+                "src/a.rs:3".to_owned(),
+                "src/b.rs:6-6".to_owned(),
+            ],
+            fix_hint: None,
+        };
+        let finding = build_finding(RegionId(0), "error-paths", wire)?;
+        let lines: Vec<(&str, u32)> = finding
+            .evidence
+            .iter()
+            .map(|cite| (cite.file.as_str(), cite.line))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                ("src/a.rs", 3),
+                ("src/other.rs", 9),
+                ("src/other.rs", 12),
+                ("src/b.rs", 6)
+            ],
+            "single-line cites keep the judge's order; range endpoints follow"
+        );
+        assert_eq!(
+            finding.evidence.first().map(|cite| cite.line),
+            Some(3),
+            "the first entry stays the location same_identity groups by"
+        );
+        assert_eq!(finding.discarded_cites, 0);
+        Ok(())
+    }
+
+    #[test]
     fn a_windows_cite_parses_at_the_last_colon_and_unparseable_candidates_are_counted()
     -> Result<(), Box<dyn std::error::Error>> {
         let wire = FindingWire {
@@ -2328,7 +2373,7 @@ mod tests {
         )
         .await?;
         let waited = started.elapsed();
-        assert!(report.failed.is_empty());
+        assert_eq!(report.failed, Vec::new());
         assert!(
             waited >= Duration::from_millis(900),
             "the first attempt waited out the host cooldown, not just a retry: {waited:?}"

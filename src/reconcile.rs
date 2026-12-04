@@ -27,11 +27,16 @@ fn repair_cites(
     if !needs_repair {
         return None;
     }
-    let mined: Vec<crate::contracts::Cite> =
+    let mut mined: Vec<crate::contracts::Cite> =
         crate::contracts::mine_region_cites(&finding.mechanism, region)
             .into_iter()
-            .filter(|cite| authority.index.resolve(cite))
+            .filter(|cite| authority.admits(region, cite))
             .collect();
+    for cite in crate::contracts::mine_cites(&finding.mechanism) {
+        if authority.admits(region, &cite) && !mined.contains(&cite) {
+            mined.push(cite);
+        }
+    }
     if mined.is_empty() {
         return None;
     }
@@ -819,6 +824,79 @@ mod tests {
                     line: 2
                 }
             ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn repair_keeps_a_literal_path_the_diff_indexes_and_drops_one_it_does_not()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let diff = "--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,3 @@\n ctx\n+added a\n ctx\n\
+                    --- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1,2 +1,3 @@\n ctx\n+added c\n ctx\n";
+        let index = DiffIndex::parse(diff)?;
+        let authority = CiteAuthority {
+            index: &index,
+            snapshots: &BTreeMap::new(),
+            served: &SERVED,
+        };
+        let region = Region {
+            file: "src/a.rs".to_owned(),
+            start: 1,
+            end: 3,
+            kind: RegionKind::Added,
+        };
+        let finding = Finding::new(FindingDraft {
+            region: RegionId(0),
+            aspect: AspectId("error-paths".to_owned()),
+            title: "Lock is dropped too early".to_owned(),
+            mechanism: "Cargo.toml:2 pins the lock and b.rs:2 is not in the diff".to_owned(),
+            claim: ClaimType::InDiff,
+            evidence: Vec::new(),
+            severity: Severity::Warning,
+            fix_hint: None,
+        });
+        let repaired = repair_cites(&finding, &region, &authority).ok_or("repaired")?;
+        assert_eq!(
+            repaired.evidence,
+            vec![Cite {
+                file: "Cargo.toml".to_owned(),
+                line: 2
+            }],
+            "a literal path repairs only when the authority admits it"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn repair_keeps_a_cite_a_served_window_admits() -> Result<(), Box<dyn std::error::Error>> {
+        let index = DiffIndex::parse(DIFF)?;
+        let served: crate::contracts::ServedReads =
+            BTreeMap::from([("src/a.rs".to_owned(), vec![(10, 20)])]);
+        let authority = CiteAuthority {
+            index: &index,
+            snapshots: &BTreeMap::new(),
+            served: &served,
+        };
+        let plan = plan();
+        let region = plan.regions.first().ok_or("region")?;
+        let finding = Finding::new(FindingDraft {
+            region: RegionId(0),
+            aspect: AspectId("error-paths".to_owned()),
+            title: "Lock is dropped too early".to_owned(),
+            mechanism: "a.rs:12 was read through search_at_head and leaks".to_owned(),
+            claim: ClaimType::InDiff,
+            evidence: Vec::new(),
+            severity: Severity::Warning,
+            fix_hint: None,
+        });
+        let repaired = repair_cites(&finding, region, &authority).ok_or("repaired")?;
+        assert_eq!(
+            repaired.evidence,
+            vec![Cite {
+                file: "src/a.rs".to_owned(),
+                line: 12
+            }],
+            "repair grounds on the same authority as the gate"
         );
         Ok(())
     }

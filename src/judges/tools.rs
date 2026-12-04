@@ -734,14 +734,14 @@ mod tests {
                     .map_or(String::new(), ToolOutput::text_content),
             );
         }
-        let first_answer = answers.first().map(String::as_str).unwrap_or_default();
+        let first_answer = answers.first().map_or_default(String::as_str);
         assert!(
             first_answer.contains("src/a.rs") && first_answer.contains("fn a() {}"),
             "the first call reads through the pinned window: {first_answer}"
         );
         for (index, pair) in answers.windows(2).enumerate() {
-            let left = pair.first().map(String::as_str).unwrap_or_default();
-            let right = pair.last().map(String::as_str).unwrap_or_default();
+            let left = pair.first().map_or_default(String::as_str);
+            let right = pair.last().map_or_default(String::as_str);
             assert_ne!(
                 left, right,
                 "no two consecutive answers share text — the generic \

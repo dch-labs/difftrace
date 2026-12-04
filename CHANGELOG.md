@@ -168,13 +168,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   reads `path:N`, `path:N-M`/`N–M`, continuation lists (`path:N, M`),
   parenthesised, `line`/`lines`/`at` bare references with an optional
   `~`/`L` prefix, and `:N`, resolving a bare filename only against the
-  region file; a bare range must lie wholly inside the region span, a
-  digit run that runs into a word (`80x24`) is not a cite, `L2 norm`
-  in free prose is not a cite, and a mechanism that names no line is
-  still weakened. Repair mines the same resolved cites, and
-  `evidence[]` accepts `path:N-M` as both endpoints instead of
-  counting it discarded. Replaying the 25 recorded dch runs anchors
-  388 of the 428 previously demoted mechanisms. Pinned by
+  region file (its exact name qualifies even without an extension); a
+  bare range with no file context must lie wholly inside the region
+  span, a digit run that runs into a word (`80x24`) is not a cite, an
+  upper endpoint that overflows a line number rejects the range,
+  `L2 norm` in free prose is not a cite, a call's parenthesis is not a
+  line reference (`Rgb(40,42,54)` never anchors), and a mechanism that
+  names no line is still weakened. Repair mines the same resolved
+  cites, grounds them on the same authority as the gate and keeps a
+  literal path the diff indexes; `evidence[]` accepts `path:N-M` as
+  both endpoints instead of counting it discarded, appended after the
+  single-line cites so a supporting range listed first never changes
+  which findings group as the same issue. Replaying the recorded dch
+  runs anchors 386 of the 428 previously demoted mechanisms — the two
+  the review pass removed were anchoring on colour tuples. Pinned by
   `every_prose_cite_form_anchors_a_finding_to_the_region`,
   `prose_without_a_region_line_still_fails_the_gate`,
   `repair_fills_evidence_from_a_region_resolved_prose_cite`,

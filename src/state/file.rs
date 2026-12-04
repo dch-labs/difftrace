@@ -130,7 +130,7 @@ mod tests {
         let state = load(&path, "brand-new")?;
         assert_eq!(state.checkout, "brand-new");
         assert_eq!(state.round, 0);
-        assert!(state.issues.is_empty());
+        assert_eq!(state.issues, Vec::new());
         Ok(())
     }
 

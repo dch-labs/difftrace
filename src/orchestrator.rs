@@ -1200,7 +1200,7 @@ mod tests {
         persist(&state_dir, &checkout, pending);
         let state = saved_state(&state_dir, &checkout);
         assert_eq!(state.round, 1, "a full clean round advances the state");
-        assert!(state.issues.is_empty());
+        assert_eq!(state.issues, Vec::new());
         let _unused = std::fs::remove_dir_all(state_dir.parent().unwrap_or(Path::new("/")));
         Ok(())
     }

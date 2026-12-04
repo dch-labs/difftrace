@@ -780,7 +780,8 @@ fn parse_span(chars: &[char]) -> Option<(u32, Option<u32>, usize)> {
     let mut hi = None;
     if matches!(chars.get(k), Some('-' | '–')) {
         let mut after = k.saturating_add(1);
-        if let Some(parsed) = parse_digits(chars, &mut after) {
+        if digit_at(chars, after) {
+            let parsed = parse_digits(chars, &mut after)?;
             if parsed < lo {
                 return None;
             }
@@ -875,23 +876,27 @@ fn opens_call(chars: &[char], k: usize) -> bool {
             .is_some_and(|c| c.is_alphanumeric() || *c == '_' || *c == ')')
 }
 
-fn path_cite_at(chars: &[char], colon: usize) -> Option<(String, u32, Option<u32>, usize)> {
+fn path_cite_at(
+    chars: &[char],
+    colon: usize,
+    exact: Option<&str>,
+) -> Option<(String, u32, Option<u32>, usize)> {
     let (lo, hi, used) = parse_span(chars.get(colon.saturating_add(1)..).unwrap_or_default())?;
     let start = path_start(chars, colon);
     let path: String = chars.get(start..colon).unwrap_or_default().iter().collect();
-    is_path_like(&path).then_some((path, lo, hi, used))
+    (is_path_like(&path) || Some(path.as_str()) == exact).then_some((path, lo, hi, used))
 }
 
-fn scan(mechanism: &str) -> Scan {
+fn scan(mechanism: &str, exact: Option<&str>) -> Scan {
     let chars: Vec<char> = mechanism.chars().collect();
     let mut scan = Scan::default();
-    let mut parens: Vec<Option<String>> = Vec::new();
+    let mut parens: Vec<(bool, Option<String>)> = Vec::new();
     let mut last_path: Option<(String, usize)> = None;
     let mut k = 0;
     while let Some(c) = chars.get(k).copied() {
         if c == '(' {
             let call = opens_call(&chars, k);
-            parens.push(None);
+            parens.push((call, None));
             if !call {
                 let mut next = k.saturating_add(1);
                 skip_spaces(&chars, &mut next);
@@ -909,9 +914,9 @@ fn scan(mechanism: &str) -> Scan {
             continue;
         }
         if c == ':' {
-            if let Some((path, lo, hi, used)) = path_cite_at(&chars, k) {
+            if let Some((path, lo, hi, used)) = path_cite_at(&chars, k, exact) {
                 if let Some(top) = parens.last_mut() {
-                    *top = Some(path.clone());
+                    top.1 = Some(path.clone());
                 }
                 scan.paths.push(PathCite {
                     path: path.clone(),
@@ -933,15 +938,19 @@ fn scan(mechanism: &str) -> Scan {
             continue;
         }
         if c == ',' {
-            let inherited: Option<String> = if parens.is_empty() {
-                last_path
+            let innermost = parens.last();
+            let inherited: Option<String> = match innermost {
+                Some((_, top)) => top.clone(),
+                None => last_path
                     .as_ref()
                     .filter(|(_, end)| *end == k)
-                    .map(|(path, _)| path.clone())
-            } else {
-                parens.last().and_then(Option::clone)
+                    .map(|(path, _)| path.clone()),
             };
-            if !parens.is_empty() || inherited.is_some() {
+            let continues = match innermost {
+                Some((call, _)) => !*call || inherited.is_some(),
+                None => inherited.is_some(),
+            };
+            if continues {
                 let mut next = k.saturating_add(1);
                 skip_spaces(&chars, &mut next);
                 if line_ref_at(&chars, &mut next) {
@@ -1010,7 +1019,7 @@ fn file_cites(file: &str, lo: u32, hi: Option<u32>, out: &mut Vec<Cite>) {
 #[must_use]
 pub fn mine_cites(mechanism: &str) -> Vec<Cite> {
     let mut out = Vec::new();
-    for found in scan(mechanism).paths {
+    for found in scan(mechanism, None).paths {
         file_cites(&found.path, found.lo, found.hi, &mut out);
     }
     out
@@ -1018,7 +1027,7 @@ pub fn mine_cites(mechanism: &str) -> Vec<Cite> {
 
 #[must_use]
 pub fn mine_region_cites(mechanism: &str, region: &Region) -> Vec<Cite> {
-    let scanned = scan(mechanism);
+    let scanned = scan(mechanism, Some(region.file.as_str()));
     let mut out = Vec::new();
     for found in scanned.paths {
         if let Some(file) = resolve_path(&found.path, region) {
@@ -1026,7 +1035,8 @@ pub fn mine_region_cites(mechanism: &str, region: &Region) -> Vec<Cite> {
         }
     }
     for found in scanned.bares {
-        if let Some(hi) = found.hi
+        if found.file.is_none()
+            && let Some(hi) = found.hi
             && (found.lo < region.start || hi > region.end)
         {
             continue;
@@ -1051,7 +1061,7 @@ mod tests {
     {
         let run: CheckRun =
             serde_json::from_str(r#"{"name":"ci","conclusion":"success","summary":""}"#)?;
-        assert!(run.findings.is_empty());
+        assert_eq!(run.findings, Vec::new());
         Ok(())
     }
 
@@ -1672,6 +1682,8 @@ mod validation_tests {
             "src/a.rs:3 precedes the write",
             "a.rs:6-9 span the hunks",
             "a.rs:3 and a.rs:3 repeat",
+            "the reads (a.rs:3, 6-9) race",
+            "f(a.rs:3, 4) races",
             "the diff adds a blank doc line at :3",
             "src/other.rs:9 is context; a.rs:4 is the bug",
         ] {
@@ -1706,6 +1718,8 @@ mod validation_tests {
             "the pause is ~20ms",
             "at large the buffer grows",
             "the reads (6-9) race",
+            "saturating_sub(1, 3) underflows",
+            "a.rs:3-99999999999 overflows",
         ] {
             assert_eq!(
                 anchored(mechanism, &index, &region, &SERVED),
@@ -1816,6 +1830,11 @@ mod validation_tests {
             mine_cites("C:\\repo\\src\\guard.rs:12 leaks"),
             vec![cite("C:\\repo\\src\\guard.rs", 12)]
         );
+        assert_eq!(mine_cites("a.rs:3-99999999999 overflows"), Vec::new());
+        assert_eq!(
+            mine_cites("a.rs:3-token stays a line"),
+            vec![cite("a.rs", 3)]
+        );
         assert_eq!(
             mine_cites("about ~3 the write lands and (4) and at 2"),
             Vec::new(),
@@ -1854,6 +1873,33 @@ mod validation_tests {
             vec![cite("src/a.rs", 6), cite("src/a.rs", 9)],
             "a path range keeps both endpoints; admission decides"
         );
+        assert_eq!(
+            mine_region_cites("(a.rs:3, 6-9)", &region),
+            vec![
+                cite("src/a.rs", 3),
+                cite("src/a.rs", 6),
+                cite("src/a.rs", 9)
+            ],
+            "a continuation range with an explicit file is not bound to the region span"
+        );
+        assert_eq!(
+            mine_region_cites("(src/other.rs:9, 10-12)", &region),
+            vec![
+                cite("src/other.rs", 9),
+                cite("src/other.rs", 10),
+                cite("src/other.rs", 12)
+            ]
+        );
+        assert_eq!(
+            mine_region_cites("f(a.rs:3, 4)", &region),
+            vec![cite("src/a.rs", 3), cite("src/a.rs", 4)],
+            "a call's comma continues a list only when a path was cited inside it"
+        );
+        assert_eq!(
+            mine_region_cites("saturating_sub(1, 3)", &region),
+            Vec::new(),
+            "a call's numeric argument is not a line reference"
+        );
         let wide = Region {
             file: "src/a.rs".to_owned(),
             start: 2600,
@@ -1877,6 +1923,48 @@ mod validation_tests {
     }
 
     #[test]
+    fn a_region_file_without_punctuation_is_recognized_only_by_its_exact_name() {
+        let (index, _, _) = setup_span();
+        let makefile = Region {
+            file: "Makefile".to_owned(),
+            start: 1,
+            end: 7,
+            kind: RegionKind::File,
+        };
+        let served: ServedReads = BTreeMap::from([("Makefile".to_owned(), vec![(10, 20)])]);
+        assert_eq!(
+            anchored("Makefile:12 runs cargo", &index, &makefile, &served),
+            Ok(())
+        );
+        assert_eq!(
+            anchored("foo:12 is a ratio", &index, &makefile, &served),
+            Err(FindingFailure::Weaken(
+                DropReason::MechanismCitesNoRegionLine
+            ))
+        );
+        assert_eq!(
+            mine_region_cites("Makefile:12 runs cargo", &makefile),
+            vec![cite("Makefile", 12)]
+        );
+        assert_eq!(
+            mine_cites("Makefile:12 runs cargo"),
+            Vec::new(),
+            "the raw miner keeps its punctuation rule"
+        );
+        let source = Region {
+            file: "src/a.rs".to_owned(),
+            start: 1,
+            end: 7,
+            kind: RegionKind::File,
+        };
+        assert_eq!(
+            mine_region_cites("Makefile:220 and foo:12", &source),
+            Vec::new(),
+            "an exact name never resolves for a different region"
+        );
+    }
+
+    #[test]
     fn parse_line_span_reads_a_whole_line_or_range_and_nothing_else() {
         assert_eq!(parse_line_span("12"), Some((12, None)));
         assert_eq!(parse_line_span(" 3-4 "), Some((3, Some(4))));
@@ -1884,20 +1972,26 @@ mod validation_tests {
         assert_eq!(parse_line_span("5-3"), None);
         assert_eq!(parse_line_span("x-y"), None);
         assert_eq!(parse_line_span("3x"), None);
+        assert_eq!(parse_line_span("3-99999999999"), None);
         assert_eq!(parse_line_span(""), None);
     }
 
     #[test]
-    fn full_width_parentheses_and_cyrillic_prose_are_read_but_never_count_as_bare_cites() {
+    fn full_width_parentheses_and_non_ascii_prose_are_read_but_never_count_as_bare_cites() {
         let (index, region, _) = setup_span();
         assert_eq!(
-            anchored("（3） и «строка»", &index, &region, &SERVED),
+            anchored("（3） et «une chaîne»", &index, &region, &SERVED),
             Err(FindingFailure::Weaken(
                 DropReason::MechanismCitesNoRegionLine
             ))
         );
         assert_eq!(
-            anchored("строка a.rs:4 течёт", &index, &region, &SERVED),
+            anchored(
+                "l'écriture à a.rs:4 précède la lecture",
+                &index,
+                &region,
+                &SERVED
+            ),
             Ok(())
         );
     }

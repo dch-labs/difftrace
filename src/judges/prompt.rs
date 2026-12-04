@@ -117,13 +117,11 @@ pub fn truncate_snapshot(content: &str) -> String {
     let lines: Vec<&str> = content.lines().collect();
     let head = lines
         .get(..window.head.min(window.total) as usize)
-        .map(|slice| slice.join("\n"))
-        .unwrap_or_default();
+        .map_or_default(|slice| slice.join("\n"));
     let tail_start = window.tail_start.min(window.total) as usize;
     let tail = lines
         .get(tail_start..)
-        .map(|slice| slice.join("\n"))
-        .unwrap_or_default();
+        .map_or_default(|slice| slice.join("\n"));
     let shown = window
         .head
         .saturating_add(window.total.saturating_sub(window.tail_start));
@@ -208,12 +206,10 @@ pub fn snapshot_window(content: &str) -> SnapshotWindow {
     while head > 0 || tail_start < total {
         let head_bytes = lines
             .get(..head as usize)
-            .map(|slice| slice.join("\n").len())
-            .unwrap_or_default();
+            .map_or_default(|slice| slice.join("\n").len());
         let tail_bytes = lines
             .get(tail_start as usize..)
-            .map(|slice| slice.join("\n").len())
-            .unwrap_or_default();
+            .map_or_default(|slice| slice.join("\n").len());
         if head_bytes.saturating_add(tail_bytes) <= SNAPSHOT_BUDGET_BYTES {
             break;
         }

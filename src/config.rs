@@ -1047,7 +1047,7 @@ effort = "low"
             .map_err(|source| DtError::Config(source.to_string()))?;
         let global_layer = load_layered_config(None, Some(&nested), Some(&global_path))?;
         assert_eq!(global_layer.review.scope, "full");
-        assert!(global_layer.tools.enabled.is_empty());
+        assert_eq!(global_layer.tools.enabled, Vec::<String>::new());
         write_file(&repo.join("explicit.toml"), "[review]\nscope = \"diff\"\n")?;
         let explicit = load_layered_config(
             Some(&repo.join("explicit.toml")),
