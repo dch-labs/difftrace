@@ -609,10 +609,10 @@ impl Tool for OutlineAtHead {
                 return Ok(ToolOutput::success(refusal));
             }
             let Some(recipe) = outline::recipe_for(path) else {
-                let (scope, gap) = match path.rsplit_once('.') {
-                    Some((_, extension)) => (
-                        format!(".{extension} files"),
-                        format!("outline: no recipe for .{extension}"),
+                let (scope, gap) = match std::path::Path::new(path).extension() {
+                    Some(extension) => (
+                        format!(".{} files", extension.to_string_lossy()),
+                        format!("outline: no recipe for .{}", extension.to_string_lossy()),
                     ),
                     None => (
                         "a file without an extension".to_owned(),
@@ -1463,6 +1463,17 @@ mod tests {
         assert_eq!(
             bare, "outline unavailable for Makefile: no recipe for a file without an extension",
             "an extension-less file names its lack of a recipe, not a placeholder"
+        );
+        let dotted = call_text(
+            &registry,
+            "outline_at_head",
+            json!({"path": "src.v2/Makefile"}),
+        )
+        .await?;
+        assert_eq!(
+            dotted,
+            "outline unavailable for src.v2/Makefile: no recipe for a file without an extension",
+            "a dot in a directory name is not the file's extension"
         );
         assert_eq!(
             *gaps

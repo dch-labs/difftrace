@@ -18,8 +18,11 @@ pub const RUST: &str = "rust";
 
 #[must_use]
 pub fn recipe_for(path: &str) -> Option<&'static str> {
-    match path.rsplit_once('.') {
-        Some((_, "rs")) => Some(RUST),
+    match std::path::Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+    {
+        Some("rs") => Some(RUST),
         _ => None,
     }
 }
@@ -703,8 +706,14 @@ fn b() {}
     #[test]
     fn a_language_without_a_recipe_answers_unavailable() {
         assert_eq!(recipe_for("src/lib.rs"), Some(RUST));
+        assert_eq!(
+            recipe_for("src.v2/lib.rs"),
+            Some(RUST),
+            "a dot in a directory name is not the extension"
+        );
         assert_eq!(recipe_for("src/lib.py"), None);
         assert_eq!(recipe_for("Makefile"), None);
+        assert_eq!(recipe_for("src.v2/Makefile"), None);
         assert_eq!(outline("python", "def f(): pass"), Vec::new());
     }
 
