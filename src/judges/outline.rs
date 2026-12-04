@@ -244,7 +244,13 @@ fn item_header(toks: &[Tok], index: usize) -> Option<(&'static str, String)> {
     match kind {
         "fn" => named(1).map(|name| ("fn", name)),
         "union" => named(1)
-            .filter(|_| is_punct(toks, skip_generics(toks, index.saturating_add(2)), '{'))
+            .filter(|_| {
+                is_punct(
+                    toks,
+                    skip_where_clause(toks, skip_generics(toks, index.saturating_add(2))),
+                    '{',
+                )
+            })
             .map(|name| ("union", name)),
         "const" => {
             let mut cursor = index.saturating_add(1);
@@ -254,10 +260,15 @@ fn item_header(toks: &[Tok], index: usize) -> Option<(&'static str, String)> {
             ) {
                 cursor = cursor.saturating_add(1);
             }
+            let generic_parameter = matches!(
+                toks.get(index.saturating_sub(1)).map(|tok| &tok.token),
+                Some(Token::Punct('<' | ','))
+            );
             match word_at(toks, cursor) {
                 Some("fn") => None,
                 Some(_)
-                    if cursor == index.saturating_add(1)
+                    if !generic_parameter
+                        && cursor == index.saturating_add(1)
                         && is_punct(toks, cursor.saturating_add(1), ':') =>
                 {
                     named(1).map(|name| ("const", name))
@@ -277,7 +288,9 @@ fn item_header(toks: &[Tok], index: usize) -> Option<(&'static str, String)> {
         "macro_rules" if is_punct(toks, index.saturating_add(1), '!') => {
             named(2).map(|name| ("macro_rules", name))
         }
-        "impl" => Some(("impl", impl_name(toks, index.saturating_add(1)))),
+        "impl" if opens_item(toks, index) => {
+            Some(("impl", impl_name(toks, index.saturating_add(1))))
+        }
         other => {
             let kind = ITEM_KINDS.iter().copied().find(|item| *item == other)?;
             named(1).map(|name| (kind, name))
@@ -290,11 +303,14 @@ fn skip_generics(toks: &[Tok], index: usize) -> usize {
         return index;
     }
     let mut depth = 0u32;
+    let mut groups = 0u32;
     let mut cursor = index;
     while let Some(tok) = toks.get(cursor) {
         match tok.token {
-            Token::Punct('<') => depth = depth.saturating_add(1),
-            Token::Punct('>') if !is_punct(toks, cursor.saturating_sub(1), '-') => {
+            Token::Punct('(' | '[' | '{') => groups = groups.saturating_add(1),
+            Token::Punct(')' | ']' | '}') => groups = groups.saturating_sub(1),
+            Token::Punct('<') if groups == 0 => depth = depth.saturating_add(1),
+            Token::Punct('>') if groups == 0 && !is_punct(toks, cursor.saturating_sub(1), '-') => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
                     return cursor.saturating_add(1);
@@ -305,6 +321,35 @@ fn skip_generics(toks: &[Tok], index: usize) -> usize {
         cursor = cursor.saturating_add(1);
     }
     cursor
+}
+
+fn skip_where_clause(toks: &[Tok], index: usize) -> usize {
+    if word_at(toks, index) != Some("where") {
+        return index;
+    }
+    let mut groups = 0u32;
+    let mut cursor = index.saturating_add(1);
+    while let Some(tok) = toks.get(cursor) {
+        match tok.token {
+            Token::Punct('(' | '[') => groups = groups.saturating_add(1),
+            Token::Punct(')' | ']') => groups = groups.saturating_sub(1),
+            Token::Punct('{' | ';') if groups == 0 => return cursor,
+            _ => {}
+        }
+        cursor = cursor.saturating_add(1);
+    }
+    cursor
+}
+
+fn opens_item(toks: &[Tok], index: usize) -> bool {
+    if index == 0 {
+        return true;
+    }
+    match toks.get(index.saturating_sub(1)).map(|tok| &tok.token) {
+        None | Some(Token::Punct('{' | '}' | ';' | ']')) => true,
+        Some(Token::Word(word)) => matches!(word.as_str(), "unsafe" | "default"),
+        _ => false,
+    }
 }
 
 fn impl_name(toks: &[Tok], index: usize) -> String {
@@ -359,6 +404,10 @@ fn item_end(toks: &[Tok], index: usize, kind: &str) -> u32 {
         match tok.token {
             Token::Punct('(' | '[') => groups = groups.saturating_add(1),
             Token::Punct(')' | ']') => groups = groups.saturating_sub(1),
+            Token::Punct('<') if groups == 0 => {
+                cursor = skip_generics(toks, cursor);
+                continue;
+            }
             Token::Punct('{') if groups == 0 => {
                 let mut depth = 0u32;
                 for tok in toks.get(cursor..).unwrap_or_default() {
@@ -586,6 +635,54 @@ fn b() {}
                 "const K 14-14"
             ],
             "a const or static closes on its own `;` at zero depth, never inside an initializer block"
+        );
+    }
+
+    #[test]
+    fn a_generic_parameter_is_not_a_const_item() {
+        let source = "struct S<const N: usize> { a: [u8; N] }\nimpl<const N: usize> S<N> {\n    fn f<const M: usize>(&self) {}\n}\nconst REAL: usize = 1;\n";
+        assert_eq!(
+            lines(source, RUST),
+            vec![
+                "struct S 1-1",
+                "impl S<N> 2-4",
+                "fn f 3-3",
+                "const REAL 5-5"
+            ],
+            "only the real constant is an item"
+        );
+    }
+
+    #[test]
+    fn a_comparison_inside_a_const_expression_block_does_not_close_the_generics() {
+        let source = "struct S<const N: usize = { (1 > 0) as usize }> {\n    a: [u8; N],\n}\nunion U<T: Copy = { (2 > 1) as usize }> where T: Send { v: T }\nfn after() {}\n";
+        assert_eq!(
+            lines(source, RUST),
+            vec!["struct S 1-3", "union U 4-4", "fn after 5-5"],
+            "the block's `>` is a comparison, so the generics close at their own bracket"
+        );
+    }
+
+    #[test]
+    fn a_union_with_a_where_clause_is_a_symbol() {
+        let source = "union Slot<T: Copy> where T: Send { value: T }\nfn after() {}\n";
+        assert_eq!(lines(source, RUST), vec!["union Slot 1-1", "fn after 2-2"]);
+    }
+
+    #[test]
+    fn impl_trait_in_type_position_is_not_an_item() {
+        let source = "fn make() -> impl Iterator<Item = u8> {\n    std::iter::empty()\n}\ntype Provider = impl Fn() -> u32;\nstruct Wrapper;\nunsafe impl Send for Wrapper {}\nimpl Trait for Wrapper { fn m(&self) {} }\n";
+        assert_eq!(
+            lines(source, RUST),
+            vec![
+                "fn make 1-3",
+                "type Provider 4-4",
+                "struct Wrapper 5-5",
+                "impl Send for Wrapper 6-6",
+                "impl Trait for Wrapper 7-7",
+                "fn m 7-7"
+            ],
+            "only impl blocks in item position are items; their methods stay"
         );
     }
 

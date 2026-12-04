@@ -15,10 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (kind, name and line span per symbol — Rust behind a per-language
   recipe seam, a hand-rolled scanner that reads raw strings with or
   without hashes, byte raw strings, raw identifiers such as `r#match`
-  and escaped newlines correctly, lists generic unions, never mistakes
-  a `*const u8` for a const item and ends a const or static at its own
-  `;` rather than inside an initializer block, so the crate keeps its
-  dependency floor; a language without a recipe answers unavailable and is
+  and escaped newlines correctly, lists generic and `where`-bounded
+  unions, never mistakes a `*const u8` or a `const N: usize` generic
+  parameter for a const item, never an `impl Trait` type for an impl
+  block, reads a comparison inside a const expression block as no
+  generic delimiter, and ends a const or static at its own `;` rather
+  than inside an initializer block, so the crate keeps its dependency
+  floor; a language without a recipe answers unavailable and is
   recorded in the report's `tools_unavailable`), `read_file_at_base`
   and `search_at_base` (the pinned range's base, never a mutable
   remote), so head against base separates text the branch introduced
