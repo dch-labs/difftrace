@@ -244,7 +244,7 @@ fn item_header(toks: &[Tok], index: usize) -> Option<(&'static str, String)> {
     match kind {
         "fn" => named(1).map(|name| ("fn", name)),
         "union" => named(1)
-            .filter(|_| is_punct(toks, index.saturating_add(2), '{'))
+            .filter(|_| is_punct(toks, skip_generics(toks, index.saturating_add(2)), '{'))
             .map(|name| ("union", name)),
         "const" => {
             let mut cursor = index.saturating_add(1);
@@ -256,7 +256,10 @@ fn item_header(toks: &[Tok], index: usize) -> Option<(&'static str, String)> {
             }
             match word_at(toks, cursor) {
                 Some("fn") => None,
-                Some(_) if cursor == index.saturating_add(1) => {
+                Some(_)
+                    if cursor == index.saturating_add(1)
+                        && is_punct(toks, cursor.saturating_add(1), ':') =>
+                {
                     named(1).map(|name| ("const", name))
                 }
                 _ => None,
@@ -282,24 +285,30 @@ fn item_header(toks: &[Tok], index: usize) -> Option<(&'static str, String)> {
     }
 }
 
-fn impl_name(toks: &[Tok], mut index: usize) -> String {
-    if is_punct(toks, index, '<') {
-        let mut depth = 0u32;
-        while let Some(tok) = toks.get(index) {
-            match tok.token {
-                Token::Punct('<') => depth = depth.saturating_add(1),
-                Token::Punct('>') => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        index = index.saturating_add(1);
-                        break;
-                    }
-                }
-                _ => {}
-            }
-            index = index.saturating_add(1);
-        }
+fn skip_generics(toks: &[Tok], index: usize) -> usize {
+    if !is_punct(toks, index, '<') {
+        return index;
     }
+    let mut depth = 0u32;
+    let mut cursor = index;
+    while let Some(tok) = toks.get(cursor) {
+        match tok.token {
+            Token::Punct('<') => depth = depth.saturating_add(1),
+            Token::Punct('>') if !is_punct(toks, cursor.saturating_sub(1), '-') => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return cursor.saturating_add(1);
+                }
+            }
+            _ => {}
+        }
+        cursor = cursor.saturating_add(1);
+    }
+    cursor
+}
+
+fn impl_name(toks: &[Tok], index: usize) -> String {
+    let mut index = skip_generics(toks, index);
     let mut name = String::new();
     let mut previous_was_word = false;
     while let Some(tok) = toks.get(index) {
@@ -323,9 +332,27 @@ fn impl_name(toks: &[Tok], mut index: usize) -> String {
     name
 }
 
-fn item_end(toks: &[Tok], index: usize) -> u32 {
+fn item_end(toks: &[Tok], index: usize, kind: &str) -> u32 {
     let own_line = toks.get(index).map_or(0, |tok| tok.line);
     let last_line = toks.last().map_or(own_line, |tok| tok.line);
+    if matches!(kind, "const" | "static") {
+        let (mut braces, mut parens, mut brackets) = (0u32, 0u32, 0u32);
+        for tok in toks.get(index.saturating_add(1)..).unwrap_or_default() {
+            match tok.token {
+                Token::Punct('{') => braces = braces.saturating_add(1),
+                Token::Punct('}') => braces = braces.saturating_sub(1),
+                Token::Punct('(') => parens = parens.saturating_add(1),
+                Token::Punct(')') => parens = parens.saturating_sub(1),
+                Token::Punct('[') => brackets = brackets.saturating_add(1),
+                Token::Punct(']') => brackets = brackets.saturating_sub(1),
+                Token::Punct(';') if braces == 0 && parens == 0 && brackets == 0 => {
+                    return tok.line;
+                }
+                _ => {}
+            }
+        }
+        return last_line;
+    }
     let mut groups = 0u32;
     let mut cursor = index.saturating_add(1);
     while let Some(tok) = toks.get(cursor) {
@@ -371,7 +398,7 @@ pub fn rust_outline(source: &str) -> Vec<Symbol> {
             kind: kind.to_owned(),
             name,
             start: tok.line,
-            end: item_end(&toks, index),
+            end: item_end(&toks, index, kind),
         });
     }
     symbols
@@ -523,6 +550,42 @@ fn b() {}
             lines(source, RUST),
             vec!["fn a 1-3", "fn b 4-4"],
             "the continuation line is a line"
+        );
+    }
+
+    #[test]
+    fn a_generic_union_is_a_symbol_and_a_raw_pointer_is_not_a_const() {
+        let source = "union Slot<T: Copy> { value: T }\nfn read(p: *const u8) {}\nconst N: usize = 1;\nfn bind(p: *mut u8, q: &'static u8) {}\n";
+        assert_eq!(
+            lines(source, RUST),
+            vec![
+                "union Slot 1-1",
+                "fn read 2-2",
+                "const N 3-3",
+                "fn bind 4-4"
+            ],
+            "generics before the body keep the union; pointer and lifetime tokens name no item"
+        );
+        let arrow = "impl<T: Fn() -> u8> Wrap<T> {\n    fn call(&self) {}\n}\n";
+        assert_eq!(
+            lines(arrow, RUST),
+            vec!["impl Wrap<T> 1-3", "fn call 2-2"],
+            "an arrow inside generic bounds does not close the generics"
+        );
+    }
+
+    #[test]
+    fn a_const_or_static_ends_at_its_own_semicolon_not_an_initializer_block() {
+        let source = "const N: usize = {\n    1\n} + {\n    2\n};\nconst M: usize = {\n    let x = 1;\n    x\n};\nstatic S: Vec<u8> = {\n    let v = Vec::new();\n    v\n};\nconst K: u8 = 0;\n";
+        assert_eq!(
+            lines(source, RUST),
+            vec![
+                "const N 1-5",
+                "const M 6-9",
+                "static S 10-13",
+                "const K 14-14"
+            ],
+            "a const or static closes on its own `;` at zero depth, never inside an initializer block"
         );
     }
 

@@ -15,8 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (kind, name and line span per symbol — Rust behind a per-language
   recipe seam, a hand-rolled scanner that reads raw strings with or
   without hashes, byte raw strings, raw identifiers such as `r#match`
-  and escaped newlines correctly, so the crate keeps its dependency
-  floor; a language without a recipe answers unavailable and is
+  and escaped newlines correctly, lists generic unions, never mistakes
+  a `*const u8` for a const item and ends a const or static at its own
+  `;` rather than inside an initializer block, so the crate keeps its
+  dependency floor; a language without a recipe answers unavailable and is
   recorded in the report's `tools_unavailable`), `read_file_at_base`
   and `search_at_base` (the pinned range's base, never a mutable
   remote), so head against base separates text the branch introduced
@@ -198,8 +200,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   extension, so `Makefile:12` cites a region `build/Makefile`); a
   bare range with no file context must lie wholly inside the region
   span while a cited range anchors by overlapping the region, interior
-  lines included, so `a.rs:2-5` still cites a region spanning 3-4; a
-  digit run that runs into a word (`80x24`) is not a cite, an
+  lines included, so `a.rs:2-5` still cites a region spanning 3-4 —
+  decided by admitted intervals (one range query into the index's line
+  map, the snapshot window and the served windows), never a visit per
+  line, so a cite spanning the whole `u32` line space costs the same as
+  one spanning five lines; a digit run that runs into a word (`80x24`)
+  is not a cite, an
   upper endpoint that overflows a line number rejects the range,
   `L2 norm` in free prose is not a cite, a call's parenthesis is not a
   line reference (`Rgb(40,42,54)` never anchors), and a mechanism that

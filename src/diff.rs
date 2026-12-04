@@ -352,6 +352,15 @@ impl DiffIndex {
     }
 
     #[must_use]
+    pub fn admits_span(&self, file: &str, lo: u32, hi: u32) -> bool {
+        lo <= hi
+            && self
+                .files
+                .get(file)
+                .is_some_and(|file| file.lines.range(lo..=hi).next().is_some())
+    }
+
+    #[must_use]
     pub fn clamp_to_region(&self, cite: &Cite, region: &Region) -> bool {
         cite.file == region.file
             && cite.line >= region.start
@@ -561,6 +570,54 @@ fn fit_by_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_span_admits_when_any_resolved_line_falls_inside_it() {
+        let index = DiffIndex::parse("--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,4 +1,6 @@\n ctx\n+two\n+three\n ctx\n ctx\n ctx\n@@ -20,2 +22,2 @@\n far\n-far\n+far\n").unwrap_or_default();
+        assert!(
+            index.admits_span("src/a.rs", 1, 6),
+            "the hunk's lines resolve"
+        );
+        assert!(
+            index.admits_span("src/a.rs", 4, 9),
+            "line 5 closes the gap inside the span"
+        );
+        assert!(
+            !index.admits_span("src/a.rs", 7, 21),
+            "between the hunks nothing resolves"
+        );
+        assert!(
+            index.admits_span("src/a.rs", 20, u32::MAX),
+            "the second hunk resolves"
+        );
+        assert!(
+            !index.admits_span("src/a.rs", 24, u32::MAX),
+            "past the last hunk nothing resolves"
+        );
+        assert!(
+            !index.admits_span("src/b.rs", 1, u32::MAX),
+            "an unknown file admits nothing"
+        );
+        assert!(
+            !index.admits_span("src/a.rs", 5, 4),
+            "an empty span admits nothing"
+        );
+        for lo in 1..=8 {
+            for hi in lo..=8 {
+                let per_line = (lo..=hi).any(|line| {
+                    index.resolve(&Cite {
+                        file: "src/a.rs".to_owned(),
+                        line,
+                    })
+                });
+                assert_eq!(
+                    index.admits_span("src/a.rs", lo, hi),
+                    per_line,
+                    "span {lo}-{hi}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_window_is_inclusive_at_both_ends() {

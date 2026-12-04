@@ -696,10 +696,13 @@ fn mechanism_cites_region(mechanism: &str, region: &Region, authority: &CiteAuth
 }
 
 // A cited range counts as a whole: it anchors when it overlaps the
-// region and some line of the overlap is admitted — so an added line
-// strictly inside a range that straddles the region still anchors — or
-// when a served window overlaps it anywhere. Interior lines are tested
-// against the authority, never materialised as cites.
+// region and some admitted line of the overlap exists — so an added
+// line strictly inside a range that straddles the region still anchors
+// — or when a served window overlaps it anywhere. Admission is by
+// interval: one range query into the index's line map, the snapshot
+// window's two intervals and the served windows, never a visit per
+// line, so a cite spanning the whole line space costs the same as one
+// spanning five lines.
 fn span_anchors(span: &Span, region: &Region, authority: &CiteAuthority<'_>) -> bool {
     if span.file != region.file {
         return false;
@@ -714,15 +717,16 @@ fn span_anchors(span: &Span, region: &Region, authority: &CiteAuthority<'_>) -> 
     }
     let lo = span.lo.max(region.start);
     let hi = span.hi.min(region.end);
-    (lo..=hi).any(|line| {
-        authority.admits(
-            region,
-            &Cite {
-                file: span.file.clone(),
-                line,
-            },
-        )
-    })
+    if lo > hi {
+        return false;
+    }
+    if authority.index.admits_span(&span.file, lo, hi) {
+        return true;
+    }
+    matches!(region.kind, RegionKind::File | RegionKind::Repo)
+        && authority.snapshots.get(&span.file).is_some_and(|window| {
+            (lo <= window.head && hi >= 1) || (lo <= window.total && hi > window.tail_start)
+        })
 }
 
 #[derive(Default)]
@@ -1861,6 +1865,103 @@ mod validation_tests {
                 DropReason::MechanismCitesNoRegionLine
             )),
             "a range past every served window anchors nothing"
+        );
+    }
+
+    #[test]
+    fn interval_anchoring_agrees_with_line_by_line_admission() {
+        let (index, _, _) = setup_span();
+        let region = Region {
+            file: "src/a.rs".to_owned(),
+            start: 2,
+            end: 6,
+            kind: RegionKind::File,
+        };
+        let served: ServedReads = BTreeMap::from([("src/a.rs".to_owned(), vec![(10, 20)])]);
+        let snapshots: BTreeMap<String, crate::judges::prompt::SnapshotWindow> =
+            BTreeMap::from([(
+                "src/a.rs".to_owned(),
+                crate::judges::prompt::SnapshotWindow::line_window(1000),
+            )]);
+        let authority = CiteAuthority {
+            index: &index,
+            snapshots: &snapshots,
+            served: &served,
+        };
+        for lo in 0..=30u32 {
+            for hi in lo..=30u32 {
+                let span = Span {
+                    file: "src/a.rs".to_owned(),
+                    lo,
+                    hi,
+                };
+                let oracle = (lo..=hi).any(|line| {
+                    let cite = Cite {
+                        file: "src/a.rs".to_owned(),
+                        line,
+                    };
+                    (line >= region.start && line <= region.end && authority.admits(&region, &cite))
+                        || authority.served_admits(&cite.file, cite.line)
+                });
+                assert_eq!(
+                    span_anchors(&span, &region, &authority),
+                    oracle,
+                    "span {lo}-{hi}"
+                );
+            }
+        }
+        let other = Span {
+            file: "src/other.rs".to_owned(),
+            lo: 2,
+            hi: 4,
+        };
+        assert!(
+            !span_anchors(&other, &region, &authority),
+            "a span in another file never anchors"
+        );
+    }
+
+    #[test]
+    fn a_cite_spanning_the_whole_line_space_anchors_without_a_visit_per_line() {
+        let (index, _, aspects) = setup_span();
+        let region = Region {
+            file: "README.md".to_owned(),
+            start: 1,
+            end: u32::MAX,
+            kind: RegionKind::Repo,
+        };
+        let snapshots = no_head_lines();
+        let authority = CiteAuthority {
+            index: &index,
+            snapshots: &snapshots,
+            served: &SERVED,
+        };
+        let finding = with(draft(), |d| {
+            d.mechanism = "README.md:1-4294967295 covers it".to_owned();
+        });
+        assert_eq!(
+            validate_finding(&finding, &region, &authority, &aspects),
+            Err(FindingFailure::Weaken(
+                DropReason::MechanismCitesNoRegionLine
+            )),
+            "nothing of README.md is admitted, so the span anchors nothing — promptly"
+        );
+        let with_readme =
+            DiffIndex::parse("--- a/README.md\n+++ b/README.md\n@@ -0,0 +1,1 @@\n+title\n")
+                .unwrap_or_default();
+        let authority = CiteAuthority {
+            index: &with_readme,
+            snapshots: &snapshots,
+            served: &SERVED,
+        };
+        let finding = with(draft(), |d| {
+            d.mechanism = "README.md:1-4294967295 covers it".to_owned();
+            d.evidence = vec![cite("README.md", 1)];
+        });
+        assert_eq!(
+            validate_finding(&finding, &region, &authority, &aspects),
+            Ok(()),
+            "one admitted line anywhere inside the span anchors it — promptly"
         );
     }
 
