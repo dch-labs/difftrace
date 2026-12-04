@@ -14,7 +14,11 @@ use crate::identity::{same_spot, titles_overlap_enough};
 use crate::judges::JUDGE_QUORUM;
 use crate::state::{apply_round, matches_suppression};
 
-fn repair_cites(finding: &Finding, authority: &CiteAuthority<'_>) -> Option<Finding> {
+fn repair_cites(
+    finding: &Finding,
+    region: &crate::contracts::Region,
+    authority: &CiteAuthority<'_>,
+) -> Option<Finding> {
     let needs_repair = finding.evidence.is_empty()
         || finding
             .evidence
@@ -23,10 +27,11 @@ fn repair_cites(finding: &Finding, authority: &CiteAuthority<'_>) -> Option<Find
     if !needs_repair {
         return None;
     }
-    let mined: Vec<crate::contracts::Cite> = crate::contracts::mine_cites(&finding.mechanism)
-        .into_iter()
-        .filter(|cite| authority.index.resolve(cite))
-        .collect();
+    let mined: Vec<crate::contracts::Cite> =
+        crate::contracts::mine_region_cites(&finding.mechanism, region)
+            .into_iter()
+            .filter(|cite| authority.index.resolve(cite))
+            .collect();
     if mined.is_empty() {
         return None;
     }
@@ -299,7 +304,8 @@ fn sort_finding(
             });
         }
         Err(FindingFailure::Weaken(reason)) => {
-            let finding = repair_cites(finding, authority).unwrap_or_else(|| finding.clone());
+            let finding =
+                repair_cites(finding, region, authority).unwrap_or_else(|| finding.clone());
             weak.push(WeakLead {
                 judge: judge.to_owned(),
                 finding,
@@ -716,6 +722,170 @@ mod tests {
                 "the repaired cite resolves in the pinned diff"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn repair_fills_evidence_from_a_region_resolved_prose_cite()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let index = DiffIndex::parse(DIFF)?;
+        let authority = CiteAuthority {
+            index: &index,
+            snapshots: &BTreeMap::new(),
+            served: &SERVED,
+        };
+        let plan = plan();
+        let region = plan.regions.first().ok_or("region")?;
+        let bare = |mechanism: &str| {
+            Finding::new(FindingDraft {
+                region: RegionId(0),
+                aspect: AspectId("error-paths".to_owned()),
+                title: "Lock is dropped too early".to_owned(),
+                mechanism: mechanism.to_owned(),
+                claim: ClaimType::InDiff,
+                evidence: Vec::new(),
+                severity: Severity::Warning,
+                fix_hint: None,
+            })
+        };
+        let repaired = repair_cites(&bare("a.rs:3 leaks the guard"), region, &authority)
+            .ok_or("a basename cite repairs the evidence")?;
+        assert_eq!(
+            repaired.evidence,
+            vec![Cite {
+                file: "src/a.rs".to_owned(),
+                line: 3
+            }]
+        );
+        let ranged = repair_cites(&bare("the reads (3, 4) race"), region, &authority)
+            .ok_or("a bare list repairs the evidence")?;
+        assert_eq!(
+            ranged.evidence,
+            vec![
+                Cite {
+                    file: "src/a.rs".to_owned(),
+                    line: 3
+                },
+                Cite {
+                    file: "src/a.rs".to_owned(),
+                    line: 4
+                }
+            ]
+        );
+        assert!(
+            repair_cites(&bare("the code is generally racy"), region, &authority).is_none(),
+            "nothing to repair from"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn repair_keeps_full_path_cites_to_other_files_in_the_diff()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let diff = "--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,3 @@\n ctx\n+added a\n ctx\n\
+                     --- a/src/b.rs\n+++ b/src/b.rs\n@@ -1,2 +1,3 @@\n ctx\n+added b\n ctx\n";
+        let index = DiffIndex::parse(diff)?;
+        let authority = CiteAuthority {
+            index: &index,
+            snapshots: &BTreeMap::new(),
+            served: &SERVED,
+        };
+        let region = Region {
+            file: "src/a.rs".to_owned(),
+            start: 1,
+            end: 3,
+            kind: RegionKind::Added,
+        };
+        let finding = Finding::new(FindingDraft {
+            region: RegionId(0),
+            aspect: AspectId("error-paths".to_owned()),
+            title: "Lock is dropped too early".to_owned(),
+            mechanism: "src/b.rs:2 feeds a.rs:2 unchecked".to_owned(),
+            claim: ClaimType::InDiff,
+            evidence: Vec::new(),
+            severity: Severity::Warning,
+            fix_hint: None,
+        });
+        let repaired = repair_cites(&finding, &region, &authority).ok_or("repaired")?;
+        assert_eq!(
+            repaired.evidence,
+            vec![
+                Cite {
+                    file: "src/b.rs".to_owned(),
+                    line: 2
+                },
+                Cite {
+                    file: "src/a.rs".to_owned(),
+                    line: 2
+                }
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_basename_or_range_mechanism_cite_makes_a_candidate_not_a_weak_lead()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for mechanism in [
+            "the read at a.rs:3-4 precedes the write",
+            "the reads (3, 4) race",
+            "the write at line 4 lands first",
+        ] {
+            let mut draft = aspected(
+                "Lock is dropped too early",
+                3,
+                Severity::Warning,
+                "error-paths",
+                ClaimType::InDiff,
+            );
+            draft.mechanism = mechanism.to_owned();
+            let reports = [report("zai:glm-5.3", vec![defect(&Finding::new(draft))])];
+            let verdict = drive(
+                &reports,
+                &["zai:glm-5.3"],
+                &state(),
+                &OracleResults::default(),
+                &[],
+            )?;
+            assert!(verdict.weak.is_empty(), "no lead for {mechanism:?}");
+            assert_eq!(verdict.solo.len(), 1, "one judge files it: {mechanism:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn two_profiles_anchoring_the_same_line_with_range_prose_confirm_and_block()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut first = aspected(
+            "Lock is dropped too early",
+            3,
+            Severity::Warning,
+            "error-paths",
+            ClaimType::InDiff,
+        );
+        first.mechanism = "a.rs:3-4 releases before the read completes".to_owned();
+        let mut second = aspected(
+            "The lock is released early",
+            3,
+            Severity::Warning,
+            "error-paths",
+            ClaimType::InDiff,
+        );
+        second.mechanism = "src/a.rs:3–4 releases before the read completes".to_owned();
+        let reports = [
+            report("zai:glm-5.3-flash", vec![defect(&Finding::new(first))]),
+            report("zai:glm-5.4", vec![defect(&Finding::new(second))]),
+        ];
+        let verdict = drive(
+            &reports,
+            &["zai:glm-5.3-flash", "zai:glm-5.4"],
+            &state(),
+            &OracleResults::default(),
+            &[],
+        )?;
+        assert!(verdict.weak.is_empty(), "{:?}", verdict.weak);
+        assert_eq!(verdict.confirmed.len(), 1);
+        assert_eq!(verdict.blocking_count(), 1);
         Ok(())
     }
 

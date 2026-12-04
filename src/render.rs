@@ -520,7 +520,7 @@ mod tests {
     use crate::contracts::{
         AspectId, Cite, ClaimType, CoverageSummary, DropReason, Dropped, FileCoverage, Finding,
         FindingDraft, Issue, IssueIdentity, IssueStatus, PinnedRange, Reconciled, RegionId,
-        RoundState, RoundVerdict, Severity, Suppression, ToolFinding,
+        RoundState, RoundVerdict, Severity, Suppression, ToolFinding, WeakLead,
     };
     use crate::identity::title_tokens;
     use std::collections::BTreeMap;
@@ -978,6 +978,55 @@ mod tests {
         assert!(
             comment.ends_with("<sub>difftrace review of base..head</sub>\n"),
             "the hosted framing names the reviewed range: {comment}"
+        );
+    }
+
+    #[test]
+    fn a_mechanism_cites_no_region_line_lead_keeps_its_wire_label() {
+        let mut verdict = blocking_verdict();
+        let finding = Finding {
+            id: crate::contracts::FindingId("0/error-paths/lead".to_owned()),
+            region: RegionId(0),
+            aspect: AspectId("error-paths".to_owned()),
+            title: "The guard is dropped too early".to_owned(),
+            mechanism: "m".to_owned(),
+            claim: ClaimType::InDiff,
+            evidence: vec![Cite {
+                file: "src/a.rs".to_owned(),
+                line: 2,
+            }],
+            severity: Severity::Warning,
+            fix_hint: None,
+            discarded_cites: 0,
+        };
+        verdict.weak = vec![WeakLead {
+            judge: "zai:glm-5.3".to_owned(),
+            finding,
+            reason: DropReason::MechanismCitesNoRegionLine,
+            repaired: None,
+            also_at: Vec::new(),
+        }];
+        assert_eq!(
+            drop_reason_label(DropReason::MechanismCitesNoRegionLine),
+            "mechanism-cites-no-region-line"
+        );
+        assert_eq!(
+            serde_json::to_string(&DropReason::MechanismCitesNoRegionLine)
+                .ok()
+                .as_deref(),
+            Some("\"mechanism-cites-no-region-line\""),
+            "the report JSON keeps its spelling"
+        );
+        let text = sections(&verdict, &RenderOptions::default());
+        assert!(
+            text.contains("## Unverified leads (not findings)"),
+            "the section lands: {text}"
+        );
+        assert!(
+            text.contains(
+                "[mechanism-cites-no-region-line] The guard is dropped too early (warning)"
+            ),
+            "the transcript keeps the reason the owner has been reading: {text}"
         );
     }
 

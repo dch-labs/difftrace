@@ -1,6 +1,6 @@
 [package]
 name = "difftrace"
-version = "0.12.0-alpha.1"
+version = "0.12.0-alpha.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "A diff-review agent with a contractual model of truth"

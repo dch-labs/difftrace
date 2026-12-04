@@ -1,0 +1,2918 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index c1d26a5..898d944 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -127,6 +127,17 @@ dependencies = [
+  "syn 2.0.119",
+ ]
+ 
++[[package]]
++name = "async-trait"
++version = "0.1.92"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 3.0.10",
++]
++
+ [[package]]
+ name = "atomic-waker"
+ version = "1.1.2"
+@@ -349,7 +360,7 @@ checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
+ dependencies = [
+  "cfg-if",
+  "cpufeatures 0.3.1",
+- "rand_core",
++ "rand_core 0.10.1",
+ ]
+ 
+ [[package]]
+@@ -615,6 +626,9 @@ dependencies = [
+  "dch-tui",
+  "libc",
+  "loopctl",
++ "loopctl-otel",
++ "opentelemetry",
++ "opentelemetry-otlp",
+  "portable-pty",
+  "ratatui",
+  "serde",
+@@ -810,7 +824,7 @@ dependencies = [
+  "libc",
+  "option-ext",
+  "redox_users",
+- "windows-sys 0.59.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -870,7 +884,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
+ dependencies = [
+  "libc",
+- "windows-sys 0.59.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -1115,7 +1129,7 @@ dependencies = [
+  "js-sys",
+  "libc",
+  "r-efi 6.0.0",
+- "rand_core",
++ "rand_core 0.10.1",
+  "wasm-bindgen",
+ ]
+ 
+@@ -1305,6 +1319,19 @@ dependencies = [
+  "tower-service",
+ ]
+ 
++[[package]]
++name = "hyper-timeout"
++version = "0.5.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2b90d566bffbce6a75bd8b09a05aa8c2cb1fabb6cb348f8840c9e4c90a0d83b0"
++dependencies = [
++ "hyper",
++ "hyper-util",
++ "pin-project-lite",
++ "tokio",
++ "tower-service",
++]
++
+ [[package]]
+ name = "hyper-util"
+ version = "0.1.21"
+@@ -1658,9 +1685,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "jsonschema"
+-version = "0.61.2"
++version = "0.63.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0e37f27df77c7887edbc5f5a59ecd8e5ec4a669319266ec1b61068667a603183"
++checksum = "b0802aebc749a4ef12e76aee083622b100249be0dc6d2103d84bbb2f7936a1ae"
+ dependencies = [
+  "ahash",
+  "bytecount",
+@@ -1689,18 +1716,18 @@ dependencies = [
+ 
+ [[package]]
+ name = "jsonschema-regex"
+-version = "0.61.2"
++version = "0.63.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7e41151614b6c927e21982be8bef5a26741ae5a0ae6a781eedee2aa930a980e6"
++checksum = "ba1527289dfcb1400df61b5c591218e8e30031376671f611faecb5b9a1ff4987"
+ dependencies = [
+  "regex-syntax",
+ ]
+ 
+ [[package]]
+ name = "jsonschema-value"
+-version = "0.61.2"
++version = "0.63.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1515b9a91134ef67d7bac95c2d76fbc7e383c4c55ee544204ceec8088f881fef"
++checksum = "a95285ab129d630f01cf2f1345c28662116340fac1a35eb0795e5dbbf0ef990d"
+ dependencies = [
+  "ahash",
+  "bytecount",
+@@ -1769,8 +1796,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+ 
+ [[package]]
+ name = "loopctl"
+-version = "0.6.0"
+-source = "git+https://github.com/dch-labs/loopctl.git?branch=master#e8f23587f69afd82f5d5a818eade1aca0be6d931"
++version = "0.7.0"
+ dependencies = [
+  "async-stream",
+  "base64 0.23.1",
+@@ -1801,8 +1827,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "loopctl-derive"
+-version = "0.6.0"
+-source = "git+https://github.com/dch-labs/loopctl.git?branch=master#e8f23587f69afd82f5d5a818eade1aca0be6d931"
++version = "0.7.0"
+ dependencies = [
+  "proc-macro-crate",
+  "proc-macro2",
+@@ -1810,6 +1835,20 @@ dependencies = [
+  "syn 3.0.10",
+ ]
+ 
++[[package]]
++name = "loopctl-otel"
++version = "0.7.0"
++dependencies = [
++ "loopctl",
++ "opentelemetry",
++ "opentelemetry-otlp",
++ "opentelemetry_sdk",
++ "thiserror 2.0.21",
++ "tracing",
++ "tracing-opentelemetry",
++ "tracing-subscriber",
++]
++
+ [[package]]
+ name = "lru"
+ version = "0.12.5"
+@@ -1939,7 +1978,7 @@ version = "0.50.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
+ dependencies = [
+- "windows-sys 0.59.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -2047,6 +2086,84 @@ version = "0.2.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
+ 
++[[package]]
++name = "opentelemetry"
++version = "0.33.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "8c1f1a6ac9c875a4941e4c7c085b61e8f4daa326de03b4701768c3491a6ad9ee"
++dependencies = [
++ "futures-core",
++ "futures-sink",
++ "js-sys",
++ "pin-project-lite",
++ "thiserror 2.0.21",
++ "tracing",
++]
++
++[[package]]
++name = "opentelemetry-http"
++version = "0.33.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "302249bd8ee804789faaa7b5b2cbf79bc61cb864714079c644e3828af5b7e811"
++dependencies = [
++ "async-trait",
++ "bytes",
++ "http",
++ "opentelemetry",
++ "reqwest",
++]
++
++[[package]]
++name = "opentelemetry-otlp"
++version = "0.33.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0756af24841e367128ef31c831999937b8b5c5197d47914590d8f4e2e88c2e1a"
++dependencies = [
++ "http",
++ "httpdate",
++ "opentelemetry",
++ "opentelemetry-http",
++ "opentelemetry-proto",
++ "opentelemetry_sdk",
++ "prost",
++ "reqwest",
++ "thiserror 2.0.21",
++ "tokio",
++ "tonic",
++ "tonic-types",
++]
++
++[[package]]
++name = "opentelemetry-proto"
++version = "0.33.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "d576f5dddc3299341bcd85a04be17b2564844c0c9563214f02d85f2524d1afae"
++dependencies = [
++ "opentelemetry",
++ "opentelemetry_sdk",
++ "prost",
++ "tonic",
++ "tonic-prost",
++]
++
++[[package]]
++name = "opentelemetry_sdk"
++version = "0.33.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "372a912db2974d1990207006fd0e3aa0ef3fd4ad3be43c65cfaadf2206866061"
++dependencies = [
++ "futures-channel",
++ "futures-executor",
++ "futures-util",
++ "opentelemetry",
++ "percent-encoding",
++ "portable-atomic",
++ "rand 0.9.5",
++ "thiserror 2.0.21",
++ "tokio",
++ "tokio-stream",
++]
++
+ [[package]]
+ name = "option-ext"
+ version = "0.2.0"
+@@ -2212,6 +2329,26 @@ dependencies = [
+  "siphasher",
+ ]
+ 
++[[package]]
++name = "pin-project"
++version = "1.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a6c2123f4708bbd422630a6dae7c03f678b1ce1f1c99e4c4b3beac69c8174cc9"
++dependencies = [
++ "pin-project-internal",
++]
++
++[[package]]
++name = "pin-project-internal"
++version = "1.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "358938fd6df944c1e44bb328b60fb275f13c804aac47ba26a1165d45a3f87756"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 3.0.10",
++]
++
+ [[package]]
+ name = "pin-project-lite"
+ version = "0.2.17"
+@@ -2224,6 +2361,12 @@ version = "0.3.34"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+ 
++[[package]]
++name = "portable-atomic"
++version = "1.15.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
++
+ [[package]]
+ name = "portable-pty"
+ version = "0.9.0"
+@@ -2256,6 +2399,15 @@ dependencies = [
+  "zerovec",
+ ]
+ 
++[[package]]
++name = "ppv-lite86"
++version = "0.2.21"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
++dependencies = [
++ "zerocopy",
++]
++
+ [[package]]
+ name = "precomputed-hash"
+ version = "0.1.1"
+@@ -2306,7 +2458,7 @@ dependencies = [
+  "chacha20",
+  "core_detect",
+  "num-traits",
+- "rand",
++ "rand 0.10.4",
+  "rand_xorshift",
+  "regex-syntax",
+  "rusty-fork",
+@@ -2314,6 +2466,38 @@ dependencies = [
+  "unarray",
+ ]
+ 
++[[package]]
++name = "prost"
++version = "0.14.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3ef0b569d1d907ab3a28596aee62cf1f61dacb0529a4bedcd8e7460e2d5228b4"
++dependencies = [
++ "bytes",
++ "prost-derive",
++]
++
++[[package]]
++name = "prost-derive"
++version = "0.14.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
++dependencies = [
++ "anyhow",
++ "itertools",
++ "proc-macro2",
++ "quote",
++ "syn 2.0.119",
++]
++
++[[package]]
++name = "prost-types"
++version = "0.14.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f29a7c4c7a84cef41a53d338a2d10d4f1b043ea5c3dde26db22ee2c9c1b1c75b"
++dependencies = [
++ "prost",
++]
++
+ [[package]]
+ name = "psm"
+ version = "0.1.32"
+@@ -2360,7 +2544,7 @@ dependencies = [
+  "bytes",
+  "getrandom 0.4.3",
+  "lru-slab",
+- "rand",
++ "rand 0.10.4",
+  "rand_pcg",
+  "ring",
+  "rustc-hash",
+@@ -2384,7 +2568,7 @@ dependencies = [
+  "once_cell",
+  "socket2",
+  "tracing",
+- "windows-sys 0.59.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -2408,6 +2592,16 @@ version = "6.0.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+ 
++[[package]]
++name = "rand"
++version = "0.9.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b9ef1d0d795eb7d84685bca4f72f3649f064e6641543d3a8c415898726a57b41"
++dependencies = [
++ "rand_chacha",
++ "rand_core 0.9.5",
++]
++
+ [[package]]
+ name = "rand"
+ version = "0.10.4"
+@@ -2416,7 +2610,26 @@ checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
+ dependencies = [
+  "chacha20",
+  "getrandom 0.4.3",
+- "rand_core",
++ "rand_core 0.10.1",
++]
++
++[[package]]
++name = "rand_chacha"
++version = "0.9.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb"
++dependencies = [
++ "ppv-lite86",
++ "rand_core 0.9.5",
++]
++
++[[package]]
++name = "rand_core"
++version = "0.9.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
++dependencies = [
++ "getrandom 0.3.4",
+ ]
+ 
+ [[package]]
+@@ -2431,7 +2644,7 @@ version = "0.10.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "caa0f4137e1c0a72f4c651489402276c8e8e1cf081f3b0ba156d2cbeef09e86a"
+ dependencies = [
+- "rand_core",
++ "rand_core 0.10.1",
+ ]
+ 
+ [[package]]
+@@ -2440,7 +2653,7 @@ version = "0.5.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "60aa6af80be32871323012e02e6e65f8a7cc7890931ae421d217ad8fe0df2ccf"
+ dependencies = [
+- "rand_core",
++ "rand_core 0.10.1",
+ ]
+ 
+ [[package]]
+@@ -2505,9 +2718,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "referencing"
+-version = "0.61.2"
++version = "0.63.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a028057ef852c58a42d75e09da87b5e733f4030f4c7411728955e4f87203a577"
++checksum = "858eb92e3a3c1d120695a04d5c6e8861915ee4394b8f77c90adbf686d6ddbf6e"
+ dependencies = [
+  "ahash",
+  "fluent-uri 0.4.1",
+@@ -2690,7 +2903,7 @@ dependencies = [
+  "errno",
+  "libc",
+  "linux-raw-sys 0.12.1",
+- "windows-sys 0.59.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -2747,7 +2960,7 @@ dependencies = [
+  "security-framework",
+  "security-framework-sys",
+  "webpki-root-certs",
+- "windows-sys 0.59.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -3281,7 +3494,7 @@ dependencies = [
+  "getrandom 0.4.3",
+  "once_cell",
+  "rustix 1.1.6",
+- "windows-sys 0.59.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -3504,6 +3717,56 @@ version = "0.1.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
+ 
++[[package]]
++name = "tonic"
++version = "0.14.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e2cdfc673aabd30fe8fee92e65837b644c37c5d47f0f97ae6d5e0f1237d15e1b"
++dependencies = [
++ "async-trait",
++ "base64 0.22.1",
++ "bytes",
++ "h2",
++ "http",
++ "http-body",
++ "http-body-util",
++ "hyper",
++ "hyper-timeout",
++ "hyper-util",
++ "percent-encoding",
++ "pin-project",
++ "sync_wrapper",
++ "tokio",
++ "tokio-stream",
++ "tokio-util",
++ "tower",
++ "tower-layer",
++ "tower-service",
++ "tracing",
++]
++
++[[package]]
++name = "tonic-prost"
++version = "0.14.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "eba464054e2226f182a34489b8b079bf4c6e3e7ab5fd7fc30e024f24aa92a484"
++dependencies = [
++ "bytes",
++ "prost",
++ "tonic",
++]
++
++[[package]]
++name = "tonic-types"
++version = "0.14.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ccbb6c31deb8e99dcdf87df19c5289b7838a600da74a8224baa671e52fe7c5ad"
++dependencies = [
++ "prost",
++ "prost-types",
++ "tonic",
++]
++
+ [[package]]
+ name = "tower"
+ version = "0.5.3"
+@@ -3512,11 +3775,15 @@ checksum = "ebe5ef63511595f1344e2d5cfa636d973292adc0eec1f0ad45fae9f0851ab1d4"
+ dependencies = [
+  "futures-core",
+  "futures-util",
++ "indexmap",
+  "pin-project-lite",
++ "slab",
+  "sync_wrapper",
+  "tokio",
++ "tokio-util",
+  "tower-layer",
+  "tower-service",
++ "tracing",
+ ]
+ 
+ [[package]]
+@@ -3592,6 +3859,22 @@ dependencies = [
+  "tracing-core",
+ ]
+ 
++[[package]]
++name = "tracing-opentelemetry"
++version = "0.34.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0a904802a1b902f43638b677ff2a650847e3b4404101b6c586d648e8c1e3e8fe"
++dependencies = [
++ "js-sys",
++ "opentelemetry",
++ "smallvec",
++ "tracing",
++ "tracing-core",
++ "tracing-log",
++ "tracing-subscriber",
++ "web-time",
++]
++
+ [[package]]
+ name = "tracing-serde"
+ version = "0.2.0"
+@@ -4178,7 +4461,7 @@ version = "0.1.11"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+ dependencies = [
+- "windows-sys 0.59.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+diff --git a/Cargo.toml b/Cargo.toml
+index 9159b4d..b16f1ba 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -12,7 +12,8 @@ readme = "README.md"
+ authors = ["dch"]
+ 
+ [workspace.dependencies]
+-loopctl = { git = "https://github.com/dch-labs/loopctl.git", branch = "master", version = "0.6.0", features = ["openai", "anthropic", "hooks", "testing", "ollama", "deepseek", "grok", "azure", "moonshot", "zai", "fs_tools"] }
++loopctl = { git = "https://github.com/dch-labs/loopctl.git", branch = "master", version = "0.7.0", features = ["openai", "anthropic", "hooks", "testing", "ollama", "deepseek", "grok", "azure", "moonshot", "zai", "fs_tools"] }
++loopctl-otel = { git = "https://github.com/dch-labs/loopctl.git", branch = "master", version = "0.7.0" }
+ 
+ tokio       = { version = "1.52.3", features = ["sync", "macros", "time", "rt-multi-thread"] }
+ serde       = { version = "1", features = ["derive"] }
+@@ -42,6 +43,8 @@ ignore     = "0.4"
+ regex      = "1"
+ globset    = "0.4"
+ lru        = "0.18.2"
++opentelemetry = "0.33"
++opentelemetry-otlp = { version = "0.33", features = ["reqwest-rustls"] }
+ portable-pty = "0.9"
+ 
+ dch-loop    = { path = "crates/dch-loop" }
+diff --git a/crates/dch-telemetry/src/config.rs b/crates/dch-telemetry/src/config.rs
+index 20a6516..2b25aee 100644
+--- a/crates/dch-telemetry/src/config.rs
++++ b/crates/dch-telemetry/src/config.rs
+@@ -384,12 +384,12 @@ impl SinkOptions {
+     /// The policy this sink records under.
+     ///
+     /// The file sink keeps the global policy as is — it is the operator's
+-    /// own disk. The http sink keeps the global detail and captures the
+-    /// classes its own list names, which can only narrow: the detail is the
+-    /// global one's, so a class is captured from `Full` up only, and a
+-    /// class the global policy does not capture never reaches the record.
+-    /// The two other export sinks capture none of the classes, since their
+-    /// options carry no list: no content leaves the machine through one.
++    /// own disk. The http and otlp sinks keep the global detail and capture
++    /// the classes their own lists name, which can only narrow: the detail
++    /// is the global one's, so a class is captured from `Full` up only,
++    /// and a class the global policy does not capture never reaches the
++    /// record. The Langfuse sink captures none of the classes, since its
++    /// options carry no list: no content leaves the machine through it.
+     #[must_use]
+     pub fn policy(&self, global: &ContentPolicy) -> ContentPolicy {
+         match self {
+@@ -398,7 +398,11 @@ impl SinkOptions {
+                 detail: global.detail,
+                 capture: http.capture.clone(),
+             },
+-            Self::Otlp(_) | Self::Langfuse(_) => ContentPolicy {
++            Self::Otlp(otlp) => ContentPolicy {
++                detail: global.detail,
++                capture: otlp.capture.clone(),
++            },
++            Self::Langfuse(_) => ContentPolicy {
+                 detail: global.detail,
+                 capture: BTreeSet::new(),
+             },
+@@ -541,12 +545,26 @@ impl Default for HttpSinkOptions {
+     }
+ }
+ 
++/// An endpoint as the `Debug` of an export sink's options shows it: the
++/// query and any user information masked, the rest as configured.
++///
++/// A query can carry a token and so can the `user:password@` before the
++/// host; neither belongs in a panic message or a test's assertion output.
++fn masked_endpoint(endpoint: &str) -> String {
++    let (before_query, query) = endpoint.split_once('?').unwrap_or((endpoint, ""));
++    let tail = if query.is_empty() { "" } else { "?<query>" };
++    match before_query.split_once("://") {
++        Some((scheme, rest)) => match rest.split_once('@') {
++            Some((_, host)) => format!("{scheme}://<userinfo>@{host}{tail}"),
++            None => format!("{before_query}{tail}"),
++        },
++        None => format!("{before_query}{tail}"),
++    }
++}
++
+ impl std::fmt::Debug for HttpSinkOptions {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+-        let url = match self.url.split_once('?') {
+-            Some((before, _)) => format!("{before}?<query>"),
+-            None => self.url.clone(),
+-        };
++        let url = masked_endpoint(&self.url);
+         let headers: Vec<String> = self
+             .headers
+             .iter()
+@@ -566,10 +584,127 @@ impl std::fmt::Debug for HttpSinkOptions {
+ 
+ /// The OTLP export's configuration.
+ ///
+-/// Empty: the binary reports a sink of this type as unsupported and skips
+-/// it, so there is nothing for it to carry.
+-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+-pub struct OtlpSinkOptions {}
++/// What the binary resolves from a `[[telemetry.sinks]]` table of type
++/// `otlp`: where the collector listens, over which protocol, whether the
++/// metrics pipeline exports, the service name the resource carries, the
++/// headers with their values resolved from the environment, and the
++/// content classes the exporter may carry. The exporter is a layer on the
++/// subscriber rather than a sink, so the binary reads these when it builds
++/// the layer and nothing of them reaches a `Sink`.
++#[derive(Clone, PartialEq, Eq, Default)]
++pub struct OtlpSinkOptions {
++    /// The collector's base endpoint, as configured.
++    ///
++    /// The exporter posts traces to `{endpoint}/v1/traces` and metrics to
++    /// `{endpoint}/v1/metrics`; an `https://` endpoint is carried over
++    /// rustls, the one TLS stack the binary ships.
++    pub endpoint: String,
++
++    /// The wire protocol the exporter speaks.
++    ///
++    /// `http` by default; `grpc` only in a build with the feature that
++    /// speaks it, and refused with a notice in one without.
++    pub protocol: Protocol,
++
++    /// Whether, and how, the metrics pipeline exports.
++    ///
++    /// `pipeline` by default, the table's own default; the exporter's
++    /// build maps it onto the `OpenTelemetry` layer's metrics mode.
++    pub metrics: MetricsMode,
++
++    /// The service name the resource carries.
++    ///
++    /// Every span and metric of the process is attributed to it in the
++    /// collector; `dch` unless the table names another.
++    pub service_name: String,
++
++    /// The configured headers with their values, resolved by the binary
++    /// from the environment.
++    ///
++    /// Sent on every export request; a collector's authentication rides
++    /// here, so the values are never printed by the `Debug`.
++    pub headers: Vec<(String, String)>,
++
++    /// The configured headers whose variable the environment did not hold
++    /// in a usable form, each with the reason.
++    ///
++    /// As the http sink's: the exporter is skipped while one stands, since
++    /// a header sent empty is a credential the collector rejects.
++    pub unset_headers: Vec<(String, String)>,
++
++    /// The content classes the exporter may carry, narrowing the global
++    /// policy.
++    ///
++    /// The classes whose spans the layer admits on `dch::content`, and the
++    /// one that decides the prompt switch: a class the global policy does
++    /// not capture never reaches the exporter, however it is listed here.
++    pub capture: BTreeSet<Capture>,
++}
++
++impl std::fmt::Debug for OtlpSinkOptions {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        let headers: Vec<String> = self
++            .headers
++            .iter()
++            .map(|(name, _)| format!("{name}: <set>"))
++            .collect();
++        f.debug_struct("OtlpSinkOptions")
++            .field("endpoint", &masked_endpoint(&self.endpoint))
++            .field("protocol", &self.protocol)
++            .field("metrics", &self.metrics)
++            .field("service_name", &self.service_name)
++            .field("headers", &headers)
++            .field("unset_headers", &self.unset_headers)
++            .field("capture", &self.capture)
++            .finish()
++    }
++}
++
++/// The wire protocol the OTLP exporter speaks.
++///
++/// The table's `protocol` key, as the binary maps it; the exporter is built
++/// over it and the lock's exporter client follows.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++pub enum Protocol {
++    /// OTLP over HTTP, protobuf bodies.
++    ///
++    /// `http` in a table, and the spelling a table gets when it names no
++    /// protocol.
++    #[default]
++    Http,
++
++    /// OTLP over gRPC.
++    ///
++    /// `grpc` in a table, and built only under the binary's
++    /// `telemetry-otel-grpc` feature; a build without it skips the sink
++    /// with a notice naming the feature.
++    Grpc,
++}
++
++/// Whether, and how, the OTLP metrics pipeline exports.
++///
++/// The table's `metrics` key, as the binary maps it onto the layer's own
++/// mode; the trace alone when nothing is asked.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++pub enum MetricsMode {
++    /// No meter and no metrics export.
++    ///
++    /// The trace alone; the counters stay in the process.
++    #[default]
++    Off,
++
++    /// The loopctl metrics as attributes on the spans, and no pipeline.
++    ///
++    /// The numbers ride the spans the trace already carries.
++    SpanAttributes,
++
++    /// The metrics pipeline.
++    ///
++    /// A meter on the exporter's own metrics exporter, read on its clock;
++    /// loopctl's series and the recorder's own ride it through the
++    /// recorder's snapshots, each one exporting what moved since the last.
++    Pipeline,
++}
+ 
+ /// The Langfuse export's configuration.
+ ///
+@@ -692,7 +827,7 @@ mod tests {
+         );
+         for sink in [
+             SinkOptions::Http(HttpSinkOptions::default()),
+-            SinkOptions::Otlp(OtlpSinkOptions {}),
++            SinkOptions::Otlp(OtlpSinkOptions::default()),
+             SinkOptions::Langfuse(LangfuseSinkOptions {}),
+         ] {
+             let policy = sink.policy(&global);
+diff --git a/crates/dch-telemetry/src/handle.rs b/crates/dch-telemetry/src/handle.rs
+index 70d3f7a..5b3d85d 100644
+--- a/crates/dch-telemetry/src/handle.rs
++++ b/crates/dch-telemetry/src/handle.rs
+@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
+ use std::sync::Weak;
+ use std::sync::atomic::{AtomicU64, Ordering};
+ use std::sync::mpsc::{self, SyncSender, TrySendError};
+-use std::sync::{Arc, Mutex};
++use std::sync::{Arc, Mutex, OnceLock};
+ use std::time::{Duration, Instant};
+ 
+ use loopctl::metrics::MetricsObserver;
+@@ -127,6 +127,13 @@ pub(crate) struct Shared {
+     /// A fixed table, so a reason is an index and counting one needs no
+     /// lock; the drop report reads the differences since its last reading.
+     drops: [AtomicU64; DROP_REASONS.len()],
++    /// The exporters' flush, set by the binary once an exporter stands.
++    ///
++    /// Set once: the `OpenTelemetry` layer's shutdown consumes the layer, so
++    /// the exit sites reach it through the handle rather than through a
++    /// copy of their own. Unset, an exit flushes nothing.
++    export_flush: OnceLock<ExportFlush>,
++
+     /// Stop requests that reached the queue, for the recorder's pins.
+     ///
+     /// A test's observable: a stop is queued before its caller blocks on the
+@@ -192,6 +199,7 @@ impl Shared {
+             dropped: AtomicU64::new(0),
+             queue_dropped: AtomicU64::new(0),
+             drops: std::array::from_fn(|_| AtomicU64::new(0)),
++            export_flush: OnceLock::new(),
+             #[cfg(test)]
+             stops_queued: AtomicU64::new(0),
+             written: AtomicU64::new(0),
+@@ -401,6 +409,15 @@ impl Shared {
+         self.queue_dropped.fetch_add(1, Ordering::Relaxed);
+     }
+ 
++    /// Count a record the exit lost: taken by an open queue, never
++    /// dispatched, found in it after the sinks finished.
++    ///
++    /// The total alone grows — no queue refused it, so the queue's half
++    /// stays where it is and no drop report reads it as a full queue's.
++    pub(crate) fn count_late(&self) {
++        self.dropped.fetch_add(1, Ordering::Relaxed);
++    }
++
+     /// Count `n` records a sink gave up under `reason`, one of
+     /// [`DROP_REASONS`].
+     ///
+@@ -457,6 +474,14 @@ impl Shared {
+     }
+ }
+ 
++/// The exporters' flush: what an exit hands its bound to, run off the
++/// runtime, answering why the flush failed when it did.
++///
++/// Behind an `Arc` because the handle, the recorder's shared state and the
++/// exit's blocking task all hold it; a `String` rather than a sink error,
++/// since the exporters are no sink's.
++pub type ExportFlush = Arc<dyn Fn(Duration) -> Result<(), String> + Send + Sync>;
++
+ /// A handle's bookkeeping without its sender, for a sink that keeps one.
+ ///
+ /// Made by [`TelemetryHandle::sink_side`]: the shared counters a sink books
+@@ -642,11 +667,13 @@ pub struct Totals {
+     /// `dropped`, not here.
+     pub queued: u64,
+ 
+-    /// Every record dropped: a full or closed queue's refusals, and every
+-    /// record a sink gave up.
++    /// Every record dropped: a full or closed queue's refusals, every
++    /// record a sink gave up, and every record the exit found still in an
++    /// open queue after the sinks finished.
+     ///
+     /// The whole loss, as the shutdown report and the close carry it; the
+-    /// drop reports hold the split by reason.
++    /// drop reports hold the split by reason, and the exit's own loss is
++    /// in no report, since the thread ends before the next.
+     pub dropped: u64,
+ 
+     /// The failed calls to a sink: writes, flushes, finishes and rekeys.
+@@ -790,6 +817,29 @@ impl TelemetryHandle {
+         }
+     }
+ 
++    /// Set the exporters' flush, run by an exit within its bound.
++    ///
++    /// Set once, by the binary as it builds an exporter; a second call is
++    /// noted and ignored, and a disabled handle keeps nothing.
++    pub fn set_export_flush(&self, flush: ExportFlush) {
++        if let Some(inner) = &self.inner
++            && inner.shared.export_flush.set(flush).is_err()
++        {
++            tracing::debug!(target: "dch::telemetry", "a second exporter flush was offered and ignored");
++        }
++    }
++
++    /// The exporters' flush, when an exporter stands behind the recorder.
++    ///
++    /// The closure an exit hands its bound to; `None` when no exporter was
++    /// built, so an exit has nothing to wait for.
++    #[must_use]
++    pub fn export_flush(&self) -> Option<ExportFlush> {
++        self.inner
++            .as_ref()
++            .and_then(|inner| inner.shared.export_flush.get().cloned())
++    }
++
+     /// Stop the recorder and close the session, waiting at most `bound`.
+     ///
+     /// As [`Self::shutdown`], and the recorder writes the `session.close`
+@@ -838,6 +888,18 @@ impl TelemetryHandle {
+     ///
+     /// Queued before the caller blocks on its reply, so the count says the
+     /// request is in the channel whatever the recorder is doing.
++    #[cfg(test)]
++    /// The records a full or closed queue turned away.
++    ///
++    /// The queue's own figure, for the pins to tell an exit's loss from a
++    /// queue's refusal.
++    #[cfg(test)]
++    pub(crate) fn queue_dropped(&self) -> u64 {
++        self.inner
++            .as_ref()
++            .map_or(0, |inner| inner.shared.queue_dropped())
++    }
++
+     #[cfg(test)]
+     pub(crate) fn stops_queued(&self) -> u64 {
+         self.inner
+diff --git a/crates/dch-telemetry/src/lib.rs b/crates/dch-telemetry/src/lib.rs
+index 0d5e916..c1d220c 100644
+--- a/crates/dch-telemetry/src/lib.rs
++++ b/crates/dch-telemetry/src/lib.rs
+@@ -43,8 +43,11 @@ pub mod sink;
+ mod test_support;
+ 
+ pub use capture::{CaptureMiddleware, CaptureStore, Captured};
+-pub use config::{Capture, ContentPolicy, Detail, Redaction, SinkOptions, TelemetryOptions};
+-pub use handle::{Closing, TelemetryHandle, Totals};
++pub use config::{
++    Capture, ContentPolicy, Detail, MetricsMode, OtlpSinkOptions, Protocol, Redaction, SinkOptions,
++    TelemetryOptions,
++};
++pub use handle::{Closing, ExportFlush, TelemetryHandle, Totals};
+ pub use metrics::{MetricDescriptor, MetricKind, MetricsSnapshot, MetricsStore, Series};
+ pub use observer::TelemetryObserver;
+ pub use record::{Kind, Parts, Record};
+diff --git a/crates/dch-telemetry/src/recorder.rs b/crates/dch-telemetry/src/recorder.rs
+index 3707a2d..35d8b57 100644
+--- a/crates/dch-telemetry/src/recorder.rs
++++ b/crates/dch-telemetry/src/recorder.rs
+@@ -163,12 +163,13 @@ pub struct ShutdownReport {
+     /// because the recorder did its part.
+     pub written: u64,
+ 
+-    /// Every record dropped: a full or closed queue's refusals, and every
+-    /// record a sink gave up.
++    /// Every record dropped: a full or closed queue's refusals, every
++    /// record a sink gave up, and every record found still in the queue
++    /// after the sinks finished.
+     ///
+     /// The queue's part is a gap in the sequence; the whole is the drop
+-    /// reports' sum, and what a sink gives up at its finish, after the
+-    /// last report.
++    /// reports' sum, what a sink gives up at its finish, and the exit's own
++    /// loss — the last two after the last report.
+     pub dropped: u64,
+ 
+     /// The sink errors counted during the run.
+@@ -762,10 +763,11 @@ impl Runner {
+     /// The queue stays open until this thread returns, and a frame lane or
+     /// a late callback can land a record in the time the sinks take to
+     /// finish — counted queued by its producer, never dispatched. Each is
+-    /// counted dropped here, so the report's figures add up — queued is
+-    /// written plus dropped — and nothing a producer paid for vanishes
+-    /// unaccounted; a stop in the same window is answered with the rest
+-    /// instead of waiting out its bound.
++    /// counted as the exit's own loss here, so the report's figures add up
++    /// — queued is written plus dropped — and nothing a producer paid for
++    /// vanishes unaccounted; the queue's own figure is left alone, since no
++    /// queue refused them. A stop in the same window is answered with the
++    /// rest instead of waiting out its bound.
+     fn book_the_late(&mut self) {
+         let mut late = 0_u64;
+         while let Ok(item) = self.rx.try_recv() {
+@@ -775,7 +777,7 @@ impl Runner {
+             }
+         }
+         for _ in 0..late {
+-            self.shared.count_dropped();
++            self.shared.count_late();
+         }
+     }
+ 
+@@ -1213,8 +1215,6 @@ impl Runner {
+                 ),
+             }
+         }
+-        // Outside a dispatch, the recorder's own reading is the latest
+-        // session asked for.
+         self.settle_keyed(self.session);
+         self.distribute(&said);
+     }
+@@ -1243,7 +1243,9 @@ impl Runner {
+     /// A notice carries the session of the file it lands in, so it is
+     /// stamped again as it is delivered: the sinks may have been rekeyed
+     /// between the notice's making and this write, and the key it was
+-    /// queued under may be the session just left.
++    /// queued under may be the session just left. A drop report is the one
++    /// kind that keeps the id it was made under: its figures are about that
++    /// session, and a reader of whichever file it lands in must see so.
+     fn deliver_pending(&mut self) {
+         if self.sinks.iter().all(|state| state.pending.is_empty()) {
+             return;
+@@ -1257,7 +1259,9 @@ impl Runner {
+             }
+             let mut pending = std::mem::take(&mut state.pending);
+             for record in &mut pending {
+-                record.session = keyed;
++                if record.kind != Kind::TelemetryDropped {
++                    record.session = keyed;
++                }
+             }
+             match state.sink.write_batch(&pending) {
+                 Ok(()) => {
+@@ -1391,7 +1395,8 @@ impl Runner {
+     /// the recorder makes, it is stamped in `distribute` with the session
+     /// the sinks are keyed to rather than the one the handles publish: a
+     /// report about the session being left is written into that session's
+-    /// file, under its id, before the rekey moves the sinks on.
++    /// file, under its id, before the rekey moves the sinks on — and one
++    /// its sink refused then keeps that id wherever it lands.
+     fn report_drops(&mut self) {
+         let drops = self.shared.drops_since(&mut self.reported_drops);
+         let queue_full = self
+@@ -2390,6 +2395,87 @@ mod tests {
+             report.written.saturating_add(report.dropped),
+             "the report's figures add up: {report:?}"
+         );
++        assert_eq!(
++            handle.queue_dropped(),
++            0,
++            "the exit's loss is no queue's refusal: the queue's own figure stays put"
++        );
++    }
++
++    #[test]
++    fn a_drop_report_refused_before_a_rekey_keeps_the_session_it_is_about() {
++        // A sink drops its batches under a reason, so a drop report about
++        // X is made; the sink drops the report's own delivery too, and the
++        // rekey to Y moves it before the retry. The report then lands in
++        // the sink keyed to Y, and keeps X's id: its figures are about X,
++        // and a reader of Y's records must not take them for Y's. The flush
++        // runs on the clock the test moves.
++        let (clock, control) = ManualClock::shared();
++        let sink = Arc::new(RecordingSink::with_behaviour(
++            "dropping",
++            Behaviour::Dropped("http_outbox"),
++        ));
++        let options = TelemetryOptions {
++            flush_ms: 1,
++            ..on_options()
++        };
++        let (handle, join) = Recorder::spawn_for_test(
++            &options,
++            vec![Box::new(SharedSink(Arc::clone(&sink)))],
++            clock,
++            None,
++        );
++        let _taken = handle.record(run_start_for(SESSION_X));
++        assert!(
++            wait_until(Duration::from_secs(5), || sink.rekeys() == 1),
++            "the sink keyed to X"
++        );
++        assert_eq!(handle.record(one(Kind::TurnEnd)), Recorded::Queued);
++        assert!(
++            wait_until(Duration::from_secs(5), || sink.batches() == 2),
++            "the opening batch and the lost batch, both dropped: {:?}",
++            sink.batches()
++        );
++        control.advance_nanos(2 * NANOS_PER_MILLI);
++        assert!(
++            wait_until(Duration::from_secs(5), || sink.batches() == 3),
++            "the report's first delivery, dropped too: {:?}",
++            sink.batches()
++        );
++        let _taken = handle.record(run_start_for(SESSION_Y));
++        assert!(
++            wait_until(Duration::from_secs(5), || sink.rekeys() == 2),
++            "the sink moved to Y with the report still owed"
++        );
++        sink.set_behaviour(Behaviour::Keep);
++        control.advance_nanos(2 * NANOS_PER_MILLI);
++        assert!(
++            wait_until(Duration::from_secs(5), || sink
++                .records()
++                .iter()
++                .any(|record| record.kind == Kind::TelemetryDropped)),
++            "the retry lands the report: {:?}",
++            sink.records()
++        );
++        let _report = handle.shutdown(Duration::from_secs(5));
++        if let Some(join) = join {
++            join.join().expect("the recorder exits");
++        }
++        let report = sink
++            .records()
++            .into_iter()
++            .find(|record| record.kind == Kind::TelemetryDropped)
++            .expect("the report");
++        assert_eq!(
++            report.data["drops"],
++            json!([{ "reason": "http_outbox", "count": 2 }]),
++            "about the batches X lost: {report:?}"
++        );
++        assert_eq!(
++            report.session,
++            Some(SESSION_X),
++            "and under X's id, though it landed after the move to Y"
++        );
+     }
+ 
+     #[test]
+diff --git a/crates/dch-telemetry/src/sink/file.rs b/crates/dch-telemetry/src/sink/file.rs
+index 106270d..dddd602 100644
+--- a/crates/dch-telemetry/src/sink/file.rs
++++ b/crates/dch-telemetry/src/sink/file.rs
+@@ -453,7 +453,11 @@ impl FileSink {
+     /// nothing is renamed from under it. Whatever another process appended
+     /// during the copy is kept at the head of the emptied file: a window
+     /// of milliseconds and no line lost, where a replaced part was a
+-    /// window of microseconds and a whole part.
++    /// window of microseconds and a whole part. The part is put on the disk
++    /// before the emptying begins, so a crash in between leaves the bytes
++    /// in both files — the reader, concatenating parts and then the live
++    /// file, sees that part twice; the emptying narrows the window to
++    /// itself, and cannot close it.
+     ///
+     /// # Errors
+     ///
+@@ -878,6 +882,7 @@ fn claim_part_with(
+             Err(error) => return Err(error.into()),
+         };
+         let copied = std::io::copy(&mut input, &mut out)?;
++        out.sync_all()?;
+         return Ok((dir.join(part), copied));
+     }
+     Err(SinkError::Io(
+diff --git a/crates/dch/Cargo.toml b/crates/dch/Cargo.toml
+index 5d80a6b..59b50b9 100644
+--- a/crates/dch/Cargo.toml
++++ b/crates/dch/Cargo.toml
+@@ -11,8 +11,10 @@ description = "A terminal-based agentic coding assistant built on loopctl"
+ autotests = false
+ 
+ [features]
+-default = ["telemetry-http"]
++default = ["telemetry-http", "telemetry-otel"]
+ telemetry-http = ["dch-telemetry/http-sink"]
++telemetry-otel = ["dep:loopctl-otel", "dep:opentelemetry", "dep:opentelemetry-otlp"]
++telemetry-otel-grpc = ["telemetry-otel", "loopctl-otel/grpc"]
+ 
+ [[bin]]
+ name = "dch"
+@@ -77,6 +79,9 @@ dch-config = { workspace = true }
+ dch-tools   = { workspace = true }
+ dch-telemetry = { workspace = true }
+ loopctl    = { workspace = true, features = ["metrics"] }
++loopctl-otel     = { workspace = true, optional = true }
++opentelemetry     = { workspace = true, optional = true }
++opentelemetry-otlp = { workspace = true, optional = true }
+ clap       = { workspace = true }
+ tokio      = { workspace = true, features = ["signal", "net", "io-util"] }
+ serde       = { workspace = true }
+diff --git a/crates/dch/src/headless.rs b/crates/dch/src/headless.rs
+index 17f6738..e0985b4 100644
+--- a/crates/dch/src/headless.rs
++++ b/crates/dch/src/headless.rs
+@@ -440,6 +440,7 @@ async fn run_headless_inner(
+         result.as_ref().err(),
+     ));
+     save_transcript(&saver, &runner, &transcript, compactions);
++    crate::telemetry::flush_exporters(&telemetry.0, std::time::Duration::from_secs(2)).await;
+     tokio::task::spawn_blocking(move || drop(telemetry))
+         .await
+         .ok();
+diff --git a/crates/dch/src/main.rs b/crates/dch/src/main.rs
+index a359910..bd1cc5e 100644
+--- a/crates/dch/src/main.rs
++++ b/crates/dch/src/main.rs
+@@ -119,7 +119,7 @@ fn main() -> std::process::ExitCode {
+             signals::report(&format!("dch: {message}"));
+             std::process::exit(1);
+         });
+-    runtime.block_on(async move {
++    let code = runtime.block_on(async move {
+         if let Some(limit) = args.list_sessions {
+             resume::run_list_sessions(limit);
+         }
+@@ -160,7 +160,9 @@ fn main() -> std::process::ExitCode {
+         } else {
+             std::process::ExitCode::from(Box::pin(tui::run_tui(&args, control, install)).await)
+         }
+-    })
++    });
++    runtime.shutdown_background();
++    code
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/dch/src/telemetry.rs b/crates/dch/src/telemetry.rs
+index 33c7397..18fc4f0 100644
+--- a/crates/dch/src/telemetry.rs
++++ b/crates/dch/src/telemetry.rs
+@@ -15,6 +15,7 @@ mod attach;
+ mod configure;
+ #[cfg(test)]
+ pub(crate) mod event_capture;
++mod export;
+ mod install;
+ mod session;
+ pub(crate) mod show;
+@@ -22,6 +23,7 @@ mod shutdown;
+ 
+ pub(crate) use attach::attach;
+ pub(crate) use configure::{Instance, configure};
++pub(crate) use export::flush_exporters;
+ pub(crate) use install::TracingInstall;
+ pub(crate) use install::install as install_tracing;
+ pub(crate) use session::Mode;
+diff --git a/crates/dch/src/telemetry/configure.rs b/crates/dch/src/telemetry/configure.rs
+index 0840024..8b03ca3 100644
+--- a/crates/dch/src/telemetry/configure.rs
++++ b/crates/dch/src/telemetry/configure.rs
+@@ -14,18 +14,24 @@
+ 
+ use std::path::{Path, PathBuf};
+ use std::sync::Arc;
++#[cfg(feature = "telemetry-otel")]
++use std::sync::Mutex;
+ 
+ use chrono::{DateTime, Utc};
+-use dch_config::{CaptureConfig, DchConfig, DetailConfig, SinkConfig};
++use dch_config::{
++    CaptureConfig, DchConfig, DetailConfig, MetricsModeConfig, ProtocolConfig, SinkConfig,
++};
+ #[cfg(feature = "telemetry-http")]
+ use dch_telemetry::HttpSink;
+ use dch_telemetry::config::{
+-    FileSinkOptions, HttpSinkOptions, LangfuseSinkOptions, OtlpSinkOptions,
++    FileSinkOptions, HttpSinkOptions, LangfuseSinkOptions, MetricsMode, OtlpSinkOptions, Protocol,
+ };
+ use dch_telemetry::{
+     Capture, Detail, FileSink, Hooks, Recorder, Redaction, RelayLayer, Sink, SinkOptions,
+     SinkReporter, TelemetryHandle, TelemetryOptions,
+ };
++
++use super::export;
+ use loopctl::metrics::{MetricsLayer, MetricsObserver, MetricsRegistry};
+ 
+ use super::install::{ExportLayers, TracingInstall};
+@@ -224,7 +230,21 @@ fn sink_of(sink: &SinkConfig, instance: &Instance) -> SinkOptions {
+             *timeout_secs,
+             capture,
+         )),
+-        SinkConfig::Otlp { .. } => SinkOptions::Otlp(OtlpSinkOptions::default()),
++        SinkConfig::Otlp {
++            endpoint,
++            protocol,
++            metrics,
++            service_name,
++            headers_env,
++            capture,
++        } => SinkOptions::Otlp(otlp_options(
++            endpoint,
++            *protocol,
++            *metrics,
++            service_name,
++            headers_env,
++            capture,
++        )),
+         SinkConfig::Langfuse { .. } => SinkOptions::Langfuse(LangfuseSinkOptions::default()),
+     }
+ }
+@@ -256,23 +276,77 @@ fn http_options(
+         ..HttpSinkOptions::default()
+     };
+     options.capture = capture.iter().copied().map(capture_of).collect();
++    let (headers, unset_headers) = resolve_headers(headers_env);
++    options.headers = headers;
++    options.unset_headers = unset_headers;
++    options
++}
++
++/// The headers an export sink's table resolves to.
++///
++/// The usable ones with their values, and the ones left unread with the
++/// reason — as the builder of either sink reads them.
++type ResolvedHeaders = (Vec<(String, String)>, Vec<(String, String)>);
++
++/// Read each configured header's variable from the environment here and
++/// now, for an export sink.
++///
++/// The one resolution for the http and the otlp sinks: a variable the
++/// environment holds becomes the header's value; one it does not hold —
++/// or holds empty, or in text that is not Unicode — is kept beside the
++/// resolved headers by the header's name and the variable's with the
++/// reason, for the builder to say and to skip the sink by.
++fn resolve_headers(headers_env: &std::collections::BTreeMap<String, String>) -> ResolvedHeaders {
++    let mut headers = Vec::new();
++    let mut unset = Vec::new();
+     for (name, variable) in headers_env {
+-        let unset = match std::env::var(variable) {
++        let why = match std::env::var(variable) {
+             Ok(value) if value.is_empty() => Some("is set but empty"),
+             Ok(value) => {
+-                options.headers.push((name.clone(), value));
++                headers.push((name.clone(), value));
+                 None
+             }
+             Err(std::env::VarError::NotPresent) => Some("is not set"),
+             Err(std::env::VarError::NotUnicode(_)) => Some("holds text that is not Unicode"),
+         };
+-        if let Some(why) = unset {
+-            options
+-                .unset_headers
+-                .push((name.clone(), format!("{variable}, which {why}")));
++        if let Some(why) = why {
++            unset.push((name.clone(), format!("{variable}, which {why}")));
+         }
+     }
+-    options
++    (headers, unset)
++}
++
++/// The OTLP exporter's options from its table, its headers resolved as the
++/// http sink's are.
++///
++/// The protocol and the metrics mode map class by class; a `grpc` table
++/// is carried as asked, and the builder refuses it in a build without the
++/// feature that speaks it.
++fn otlp_options(
++    endpoint: &str,
++    protocol: ProtocolConfig,
++    metrics: MetricsModeConfig,
++    service_name: &str,
++    headers_env: &std::collections::BTreeMap<String, String>,
++    capture: &[CaptureConfig],
++) -> OtlpSinkOptions {
++    let (headers, unset_headers) = resolve_headers(headers_env);
++    OtlpSinkOptions {
++        endpoint: endpoint.to_owned(),
++        protocol: match protocol {
++            ProtocolConfig::Http => Protocol::Http,
++            ProtocolConfig::Grpc => Protocol::Grpc,
++        },
++        metrics: match metrics {
++            MetricsModeConfig::Off => MetricsMode::Off,
++            MetricsModeConfig::SpanAttributes => MetricsMode::SpanAttributes,
++            MetricsModeConfig::Pipeline => MetricsMode::Pipeline,
++        },
++        service_name: service_name.to_owned(),
++        headers,
++        unset_headers,
++        capture: capture.iter().copied().map(capture_of).collect(),
++    }
+ }
+ 
+ /// Start the recorder and load the layers: the one call each mode makes
+@@ -284,8 +358,9 @@ fn http_options(
+ /// run at `off` builds no sink at all — no directory, no file — and gets
+ /// the disabled handle back; so does a run every sink of which was left
+ /// out, since a recorder over no sink would queue every admitted record
+-/// for nothing and give the skips' own warning no file to land in. A sink
+-/// this build cannot open is skipped with one warning naming it — said
++/// for nothing and give the skips' own warning no file to land in; so does
++/// a run whose only export table could not be built. A sink this build
++/// cannot open is skipped with one warning naming it — said
+ /// once the layers stand, so a standing relay takes it into the run's own
+ /// file — and reported to the operator too, since a sink that could not
+ /// open is telemetry silently off for the run. The recorder's own word to
+@@ -310,22 +385,55 @@ pub(crate) fn configure(
+ ) -> TelemetryHandle {
+     let options = options_from(config, args, instance);
+     let mut said: Vec<(&'static str, String)> = Vec::new();
+-    let sinks = if options.policy.detail == Detail::Off {
+-        Vec::new()
++    let (sinks, exporter) = if options.policy.detail == Detail::Off {
++        (Vec::new(), None)
+     } else {
+         build_sinks(&options, &instance.config_dir, &mut said)
+     };
+     let mut registry: Option<Arc<MetricsRegistry>> = None;
+-    let (handle, _join) = if sinks.is_empty() {
++    // The exporter is built before anything spawns: a table the exporter
++    // cannot be built from is said here and leaves the run to the sinks it
++    // has, so a recorder is never started over nothing for a sink that is
++    // not there. The metrics hooks are made with the exporter when one is
++    // built, so the layer and every snapshot read the one pair; a run that
++    // spawns nothing makes none.
++    #[cfg(feature = "telemetry-otel")]
++    let (exporter_layer, built_hooks) = match exporter {
++        Some(otlp) => {
++            let hooks = metrics_hooks();
++            match export::build(&otlp, Arc::clone(&hooks.0), Arc::clone(&hooks.1)) {
++                Ok(layer) => (Some(layer), Some(hooks)),
++                Err(text) => {
++                    said.push((
++                        "otlp",
++                        format!("the otlp sink could not be built and is skipped: {text}"),
++                    ));
++                    (None, None)
++                }
++            }
++        }
++        None => (None, None),
++    };
++    #[cfg(not(feature = "telemetry-otel"))]
++    let (exporter_layer, built_hooks, _) =
++        (None::<export::SharedOtel>, None::<MetricsHooks>, exporter);
++    let (handle, _join) = if sinks.is_empty() && exporter_layer.is_none() {
+         (TelemetryHandle::disabled(), None)
+     } else {
+-        let store = Arc::new(MetricsRegistry::default());
++        let (agent, store) = built_hooks.unwrap_or_else(metrics_hooks);
+         let hooks = Hooks {
+-            agent: Some(Arc::new(MetricsObserver::new())),
++            agent: Some(Arc::clone(&agent)),
+             registry: Some(Arc::clone(&store)),
+         };
+-        registry = Some(store);
+-        Recorder::spawn_with_hooks(options, sinks, Some(reporter), hooks)
++        registry = Some(Arc::clone(&store));
++        let (handle, join) = Recorder::spawn_with_hooks(options, sinks, Some(reporter), hooks);
++        #[cfg(feature = "telemetry-otel")]
++        if let Some(exporter) = exporter_layer {
++            arm_exporter(install, &handle, exporter);
++        }
++        #[cfg(not(feature = "telemetry-otel"))]
++        let _ = exporter_layer;
++        (handle, join)
+     };
+     install.rebuild_log_layer(config.telemetry.json_logs, &config.telemetry.level);
+     if handle.is_on() {
+@@ -346,6 +454,45 @@ pub(crate) fn configure(
+     handle
+ }
+ 
++/// The recorder's metrics hooks.
++///
++/// One observer and one registry, made together: every snapshot and the
++/// exporter's layer must read the one pair.
++type MetricsHooks = (Arc<MetricsObserver>, Arc<MetricsRegistry>);
++
++/// Fresh metrics hooks.
++///
++/// Made together, since every snapshot and the exporter's layer must read
++/// the one pair.
++fn metrics_hooks() -> MetricsHooks {
++    (
++        Arc::new(MetricsObserver::new()),
++        Arc::new(MetricsRegistry::default()),
++    )
++}
++
++/// Put the built exporter in its slot and arm the exit's flush.
++///
++/// A clone of the layer stays with the flush, which empties the slot
++/// before it shuts the one layer left down, once — a second flush finds
++/// nothing to do.
++#[cfg(feature = "telemetry-otel")]
++fn arm_exporter(install: &TracingInstall, handle: &TelemetryHandle, exporter: export::SharedOtel) {
++    let flushed = Mutex::new(Some(exporter.clone()));
++    let slot = install.otel_handle();
++    install.set_otel(Some(exporter));
++    handle.set_export_flush(Arc::new(move |_bound| {
++        if slot.modify(|slot| *slot = None).is_err() {
++            tracing::debug!(target: "dch::telemetry", "the exporter's slot is gone before its flush");
++        }
++        let taken = flushed
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner)
++            .take();
++        taken.map_or(Ok(()), export::SharedOtel::shut_down)
++    }));
++}
++
+ /// The telemetry slot's layers over a live handle: the relay, and loopctl's
+ /// metrics layer when a registry stands behind it.
+ ///
+@@ -367,22 +514,30 @@ fn layers_over(handle: &TelemetryHandle, registry: Option<Arc<MetricsRegistry>>)
+ }
+ 
+ /// The sinks built and opened, in the options' order, with every sink
+-/// left out said into `said`.
++/// left out said into `said`, and the OTLP table handed back for the
++/// exporter.
+ ///
+ /// A file sink that cannot open its file is skipped — a telemetry tree
+ /// that cannot be made must not fail the run. The http sink is skipped
+ /// when one of its headers names a variable the environment does not hold,
+ /// saying the variable and never the header; built under the
+ /// `telemetry-http` feature otherwise, and skipped as unsupported without
+-/// it. The two other export sinks are skipped as unsupported in every
+-/// build; each leaves its name and its reason with the caller, to be said
+-/// once the layers stand.
++/// it. The otlp sink is not a sink but the exporter's own table: handed
++/// back as its options once past its refusals — a second table is ignored,
++/// an unset header skips it, `grpc` needs the feature that speaks it, and
++/// a build without `telemetry-otel` skips it as unsupported. The Langfuse
++/// sink is skipped as unsupported in every build; each left out leaves its
++/// name and its reason with the caller, to be said once the layers stand.
+ fn build_sinks(
+     options: &TelemetryOptions,
+     config_dir: &Path,
+     said: &mut Vec<(&'static str, String)>,
+-) -> Vec<Box<dyn Sink>> {
++) -> (Vec<Box<dyn Sink>>, Option<OtlpSinkOptions>) {
+     let mut sinks: Vec<Box<dyn Sink>> = Vec::new();
++    #[cfg(feature = "telemetry-otel")]
++    let mut exporter: Option<OtlpSinkOptions> = None;
++    #[cfg(not(feature = "telemetry-otel"))]
++    let exporter: Option<OtlpSinkOptions> = None;
+     for option in &options.sinks {
+         match option {
+             SinkOptions::File(file) => match FileSink::new(file, config_dir) {
+@@ -422,17 +577,51 @@ fn build_sinks(
+                     ));
+                 }
+             }
+-            SinkOptions::Otlp(_) => said.push((
+-                "otlp",
+-                "this sink is not built in this build and is skipped".to_string(),
+-            )),
++            SinkOptions::Otlp(otlp) => {
++                if exporter.is_some() {
++                    said.push((
++                        "otlp",
++                        "a second otlp sink is ignored: one exporter a process".to_string(),
++                    ));
++                    continue;
++                }
++                if !otlp.unset_headers.is_empty() {
++                    let variables: Vec<String> = otlp
++                        .unset_headers
++                        .iter()
++                        .map(|(name, unread)| format!("header {name} reads the variable {unread}"))
++                        .collect();
++                    said.push((
++                        "otlp",
++                        format!("the otlp sink is skipped: {}", variables.join("; ")),
++                    ));
++                    continue;
++                }
++                #[cfg(not(feature = "telemetry-otel"))]
++                said.push((
++                    "otlp",
++                    "this sink is not built in this build and is skipped".to_string(),
++                ));
++                #[cfg(feature = "telemetry-otel")]
++                {
++                    if otlp.protocol == Protocol::Grpc && !cfg!(feature = "telemetry-otel-grpc") {
++                        said.push((
++                            "otlp",
++                            "protocol = \"grpc\" needs the `telemetry-otel-grpc` feature; the otlp sink is skipped"
++                                .to_string(),
++                        ));
++                        continue;
++                    }
++                    exporter = Some(otlp.clone());
++                }
++            }
+             SinkOptions::Langfuse(_) => said.push((
+                 "langfuse",
+                 "this sink is not built in this build and is skipped".to_string(),
+             )),
+         }
+     }
+-    sinks
++    (sinks, exporter)
+ }
+ 
+ /// Say one skipped sink: a warning a standing relay lifts into the run's
+@@ -1175,7 +1364,7 @@ mod tests {
+             )]
+         );
+         let mut said = Vec::new();
+-        let sinks = build_sinks(&options, dir.path(), &mut said);
++        let (sinks, _) = build_sinks(&options, dir.path(), &mut said);
+         assert!(sinks.is_empty(), "no http sink is built");
+         assert_eq!(said.len(), 1, "one notice: {said:?}");
+         assert_eq!(said[0].0, "http");
+@@ -1221,7 +1410,7 @@ mod tests {
+             "{http:?}"
+         );
+         let mut said = Vec::new();
+-        let sinks = build_sinks(&options, dir.path(), &mut said);
++        let (sinks, _) = build_sinks(&options, dir.path(), &mut said);
+         assert!(sinks.is_empty(), "no http sink is built");
+         assert_eq!(said.len(), 1, "one notice: {said:?}");
+         assert!(
+@@ -1299,12 +1488,384 @@ mod tests {
+         );
+         let options = options_from(&config, &flags(&[]), &instance);
+         let mut said = Vec::new();
+-        let sinks = build_sinks(&options, dir.path(), &mut said);
++        let (sinks, _) = build_sinks(&options, dir.path(), &mut said);
+         assert_eq!(sinks.len(), 1, "one sink built: {said:?}");
+         assert_eq!(sinks[0].name(), "http");
+         assert!(said.is_empty(), "nothing said: {said:?}");
+     }
+ 
++    #[cfg(feature = "telemetry-otel")]
++    #[test]
++    fn the_otlp_filter_admits_the_span_tree_only_as_the_capture_allows() {
++        // The gate is a `Targets` read per metadata: dch's lifecycle events
++        // at `INFO` and never its debug ones, the engine's tree and the
++        // compactor's at `DEBUG` and never at `TRACE`, and the content
++        // target at no level — until the sink captures a content class,
++        // when that one target is admitted at `DEBUG` and nothing else
++        // changes.
++        let plain = export::admission(false);
++        assert!(
++            plain.would_enable("dch", &tracing::Level::INFO),
++            "lifecycle events"
++        );
++        assert!(
++            plain.would_enable("dch::guard", &tracing::Level::WARN),
++            "under dch, louder"
++        );
++        assert!(
++            !plain.would_enable("dch", &tracing::Level::DEBUG),
++            "no debug of dch's own"
++        );
++        assert!(
++            plain.would_enable("loopctl::engine", &tracing::Level::DEBUG),
++            "the span tree"
++        );
++        assert!(
++            !plain.would_enable("loopctl::engine", &tracing::Level::TRACE),
++            "and no trace"
++        );
++        assert!(plain.would_enable("loopctl::compact", &tracing::Level::DEBUG));
++        assert!(plain.would_enable("loopctl::provider::forensics", &tracing::Level::DEBUG));
++        assert!(
++            !plain.would_enable("dch::content", &tracing::Level::DEBUG),
++            "no content"
++        );
++        assert!(
++            !plain.would_enable("loopctl::metrics", &tracing::Level::DEBUG),
++            "no metric events"
++        );
++        assert!(
++            !plain.would_enable("dch::telemetry", &tracing::Level::WARN),
++            "the telemetry's own warnings, with their paths, stay home"
++        );
++        assert!(
++            plain.would_enable("dch::telemetry", &tracing::Level::ERROR),
++            "its errors go"
++        );
++        let content = export::admission(true);
++        assert!(
++            content.would_enable("dch::content", &tracing::Level::DEBUG),
++            "the content spans"
++        );
++        assert!(
++            !content.would_enable("dch", &tracing::Level::DEBUG),
++            "dch's own debug still not"
++        );
++        assert!(
++            content.would_enable("loopctl::engine", &tracing::Level::DEBUG),
++            "the rest unchanged"
++        );
++    }
++
++    #[cfg(feature = "telemetry-otel")]
++    #[test]
++    fn the_prompt_switch_is_off_before_the_layer_is_built() {
++        // The switch is read from the sink's capture once the layer stands:
++        // off for a metadata-only sink, so the tree at `DEBUG` travels
++        // without the prompt; on only when the sink captures `prompts`. The
++        // exporter is shut down after, its worker with it — the consuming
++        // call, not a drop, which would leave the worker posting. A table
++        // the exporter cannot be built from leaves the switch where it was.
++        let otlp = |capture: &[Capture]| OtlpSinkOptions {
++            endpoint: "http://127.0.0.1:1".to_owned(),
++            service_name: "dch".to_owned(),
++            capture: capture.iter().copied().collect(),
++            ..OtlpSinkOptions::default()
++        };
++        let agent = || Arc::new(MetricsObserver::new());
++        let registry = || Arc::new(MetricsRegistry::default());
++        let exporter = export::build(&otlp(&[]), agent(), registry()).expect("built");
++        assert!(
++            !loopctl::tracing_spans::prompt_capture(),
++            "off for a metadata-only sink"
++        );
++        let _ = exporter.shut_down();
++        let exporter =
++            export::build(&otlp(&[Capture::Prompts]), agent(), registry()).expect("built");
++        assert!(
++            loopctl::tracing_spans::prompt_capture(),
++            "on when prompts are captured"
++        );
++        let _ = exporter.shut_down();
++        loopctl::tracing_spans::set_prompt_capture(true);
++        let mut broken = otlp(&[]);
++        broken.endpoint = "not a url".to_owned();
++        assert!(
++            export::build(&broken, agent(), registry()).is_err(),
++            "not built"
++        );
++    }
++
++    #[tokio::test]
++    #[cfg(feature = "telemetry-otel")]
++    async fn with_the_feature_the_otlp_table_builds_the_exporter_from_the_config() {
++        // An otlp table resolves to no sink and one exporter's options:
++        // the layer is built over the recorder's hooks when `configure`
++        // runs, lands in its slot, and arms the exit's flush.
++        let dir = tempfile::tempdir().expect("a config dir");
++        let instance = instance_under(dir.path());
++        let config = config_with(
++            "[telemetry]\ndetail = \"full\"\n[[telemetry.sinks]]\ntype = \"file\"\n\
++             \n[[telemetry.sinks]]\ntype = \"otlp\"\nendpoint = \"http://127.0.0.1:1\"\n",
++        );
++        let options = options_from(&config, &flags(&[]), &instance);
++        let mut said = Vec::new();
++        let (sinks, exporter) = build_sinks(&options, dir.path(), &mut said);
++        assert_eq!(sinks.len(), 1, "the file sink alone: {said:?}");
++        let exporter = exporter.expect("the otlp table is the exporter's");
++        assert_eq!(exporter.endpoint, "http://127.0.0.1:1");
++        assert_eq!(exporter.protocol, Protocol::Http);
++        assert_eq!(
++            exporter.metrics,
++            MetricsMode::Pipeline,
++            "the table's default"
++        );
++        assert_eq!(exporter.service_name, "dch");
++        assert!(said.is_empty(), "nothing said: {said:?}");
++
++        let _environment = CAPTURE_LOCK
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        let install = TracingInstall::detached(false, None);
++        let handle = configure(
++            &install,
++            &config,
++            &flags(&[]),
++            &instance,
++            crate::telemetry::terminal_line(),
++            &fresh(),
++        );
++        assert_eq!(
++            install.layer_count(),
++            3,
++            "the exporter, the relay and the metrics layer"
++        );
++        assert!(handle.export_flush().is_some(), "the exit's flush is armed");
++        let _report = handle.shutdown(std::time::Duration::from_secs(5));
++        let flushed = handle.export_flush().expect("still armed");
++        let started = std::time::Instant::now();
++        let _ = flushed(std::time::Duration::from_secs(5));
++        assert_eq!(
++            install.layer_count(),
++            2,
++            "the flush took the exporter out of its slot"
++        );
++        assert!(
++            started.elapsed() < std::time::Duration::from_secs(5),
++            "a refused collector answers at once: {:?}",
++            started.elapsed()
++        );
++    }
++
++    #[cfg(feature = "telemetry-otel")]
++    #[test]
++    fn an_otlp_table_alone_keeps_a_recorder_for_the_exporter() {
++        // An otlp table and no other sink: the exporter stands, and a
++        // recorder runs over no sink for its sake — the snapshots the
++        // metrics pipeline rides are the recorder's — with the relay and
++        // the metrics layer beside the exporter in the subscriber, the
++        // metrics hooks made and the flush armed. That the layer and the
++        // recorder read the one pair of hooks shows at the collector once
++        // the pipeline exports; nothing here can see it.
++        let dir = tempfile::tempdir().expect("a config dir");
++        let instance = instance_under(dir.path());
++        let config = config_with(
++            "[telemetry]\ndetail = \"full\"\n[[telemetry.sinks]]\ntype = \"otlp\"\nendpoint = \"http://127.0.0.1:1\"\n",
++        );
++        let _environment = CAPTURE_LOCK
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        let install = TracingInstall::detached(false, None);
++        let handle = configure(
++            &install,
++            &config,
++            &flags(&[]),
++            &instance,
++            crate::telemetry::terminal_line(),
++            &fresh(),
++        );
++        assert!(handle.is_on(), "a recorder stands, over no sink");
++        assert!(
++            handle.metrics_observer().is_some() && handle.export_flush().is_some(),
++            "with the hooks the layer was built over, and the flush armed"
++        );
++        assert_eq!(
++            install.layer_count(),
++            3,
++            "the exporter, the relay and the metrics layer"
++        );
++        let report = handle.shutdown(std::time::Duration::from_secs(5));
++        assert_eq!(
++            report.written, report.queued,
++            "written in the recorder's sense — it did its part, no sink standing: {report:?}"
++        );
++        let _ = handle
++            .export_flush()
++            .map(|flush| flush(std::time::Duration::from_secs(5)));
++    }
++
++    #[cfg(feature = "telemetry-otel")]
++    #[test]
++    fn an_unbuildable_exporter_leaves_the_run_with_the_sinks_it_has() {
++        // An otlp table whose exporter cannot be built, and no other sink:
++        // nothing stands to record for — no recorder over no sink, no relay,
++        // no exporter in its slot — and the handle is the disabled one. With
++        // a file sink beside the table, the run keeps that sink alone.
++        let dir = tempfile::tempdir().expect("a config dir");
++        let instance = instance_under(dir.path());
++        let config = config_with(
++            "[telemetry]\ndetail = \"full\"\n[[telemetry.sinks]]\ntype = \"otlp\"\nendpoint = \"http://[broken\"\n",
++        );
++        let _environment = CAPTURE_LOCK
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        let install = TracingInstall::detached(false, None);
++        let handle = configure(
++            &install,
++            &config,
++            &flags(&[]),
++            &instance,
++            crate::telemetry::terminal_line(),
++            &fresh(),
++        );
++        assert!(
++            !handle.is_on(),
++            "no recorder over nothing: the disabled handle"
++        );
++        assert!(handle.export_flush().is_none(), "and no flush armed");
++        assert_eq!(install.layer_count(), 0, "no exporter, no relay");
++
++        let config = config_with(&format!(
++            "[telemetry]\ndetail = \"full\"\n[[telemetry.sinks]]\ntype = \"otlp\"\nendpoint = \"http://[broken\"\n\
++             \n[[telemetry.sinks]]\ntype = \"file\"\ndir = \"{}\"\n",
++            dir.path().join("place").display()
++        ));
++        let handle = configure(
++            &install,
++            &config,
++            &flags(&[]),
++            &instance,
++            crate::telemetry::terminal_line(),
++            &fresh(),
++        );
++        assert!(
++            handle.is_on(),
++            "the file sink alone keeps the run recording"
++        );
++        assert!(handle.export_flush().is_none(), "and still no exporter");
++        assert_eq!(
++            install.layer_count(),
++            2,
++            "the relay and the metrics layer, no exporter"
++        );
++        let _report = handle.shutdown(std::time::Duration::from_secs(5));
++    }
++
++    #[test]
++    #[cfg(not(feature = "telemetry-otel"))]
++    fn without_the_feature_the_otlp_table_is_the_skipped_sink_warning() {
++        // Without the feature the table is the skip it always was: said
++        // with the build's reason, no sink and no exporter.
++        let dir = tempfile::tempdir().expect("a config dir");
++        let instance = instance_under(dir.path());
++        let config = config_with(
++            "[telemetry]\ndetail = \"full\"\n[[telemetry.sinks]]\ntype = \"otlp\"\nendpoint = \"http://127.0.0.1:1\"\n",
++        );
++        let options = options_from(&config, &flags(&[]), &instance);
++        let mut said = Vec::new();
++        let (sinks, exporter) = build_sinks(&options, dir.path(), &mut said);
++        assert!(sinks.is_empty(), "no sink");
++        assert!(exporter.is_none(), "no exporter");
++        assert_eq!(said.len(), 1, "one line said: {said:?}");
++        assert_eq!(said[0].0, "otlp");
++        assert!(
++            said[0].1.contains("not built in this build"),
++            "{}",
++            said[0].1
++        );
++    }
++
++    #[cfg(all(feature = "telemetry-otel", not(feature = "telemetry-otel-grpc")))]
++    #[test]
++    fn a_grpc_table_without_its_feature_is_refused_at_install() {
++        // `protocol = "grpc"` in a build without `telemetry-otel-grpc`: one
++        // line naming the feature, no exporter. Runs in the default build
++        // only, where that feature is off.
++        let dir = tempfile::tempdir().expect("a config dir");
++        let instance = instance_under(dir.path());
++        let config = config_with(
++            "[telemetry]\ndetail = \"full\"\n[[telemetry.sinks]]\ntype = \"otlp\"\nendpoint = \"http://127.0.0.1:1\"\nprotocol = \"grpc\"\n",
++        );
++        let options = options_from(&config, &flags(&[]), &instance);
++        let mut said = Vec::new();
++        let (sinks, exporter) = build_sinks(&options, dir.path(), &mut said);
++        assert!(
++            sinks.is_empty() && exporter.is_none(),
++            "nothing built: {exporter:?}"
++        );
++        assert_eq!(said.len(), 1, "one line said: {said:?}");
++        assert_eq!(said[0].0, "otlp");
++        assert!(
++            said[0].1.contains("telemetry-otel-grpc"),
++            "names the feature: {}",
++            said[0].1
++        );
++    }
++
++    #[cfg(feature = "telemetry-otel")]
++    #[test]
++    fn a_second_otlp_table_is_refused_with_a_warning() {
++        // Two otlp tables: the first is the exporter's, the second is
++        // ignored with one line — the `OpenTelemetry` providers are one a
++        // process.
++        let dir = tempfile::tempdir().expect("a config dir");
++        let instance = instance_under(dir.path());
++        let config = config_with(
++            "[telemetry]\ndetail = \"full\"\n[[telemetry.sinks]]\ntype = \"otlp\"\nendpoint = \"http://127.0.0.1:1\"\n\
++             \n[[telemetry.sinks]]\ntype = \"otlp\"\nendpoint = \"http://127.0.0.1:2\"\n",
++        );
++        let options = options_from(&config, &flags(&[]), &instance);
++        let mut said = Vec::new();
++        let (sinks, exporter) = build_sinks(&options, dir.path(), &mut said);
++        assert!(sinks.is_empty(), "no sink");
++        assert_eq!(
++            exporter.map(|otlp| otlp.endpoint),
++            Some("http://127.0.0.1:1".to_owned()),
++            "the first table's"
++        );
++        assert_eq!(said.len(), 1, "one line said: {said:?}");
++        assert_eq!(said[0].0, "otlp");
++        assert!(said[0].1.contains("second otlp sink"), "{}", said[0].1);
++    }
++
++    #[cfg(feature = "telemetry-otel")]
++    #[test]
++    fn an_otlp_header_whose_variable_is_unset_skips_the_exporter() {
++        // The one header resolution serves both export sinks: a variable
++        // the environment does not hold skips the exporter, saying the
++        // variable and never a value.
++        let dir = tempfile::tempdir().expect("a config dir");
++        let instance = instance_under(dir.path());
++        let config = config_with(
++            "[telemetry]\ndetail = \"full\"\n[[telemetry.sinks]]\ntype = \"otlp\"\nendpoint = \"http://127.0.0.1:1\"\n\
++             [telemetry.sinks.headers_env]\nX-Test = \"DCH_TEST_OTLP_TOKEN\"\n",
++        );
++        let _environment = CAPTURE_LOCK
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        let options = options_from(&config, &flags(&[]), &instance);
++        let mut said = Vec::new();
++        let (sinks, exporter) = build_sinks(&options, dir.path(), &mut said);
++        assert!(sinks.is_empty() && exporter.is_none(), "nothing built");
++        assert_eq!(said.len(), 1, "one line said: {said:?}");
++        assert_eq!(said[0].0, "otlp");
++        assert!(
++            said[0].1.contains("DCH_TEST_OTLP_TOKEN, which is not set"),
++            "{}",
++            said[0].1
++        );
++    }
++
+     #[test]
+     #[cfg(not(feature = "telemetry-http"))]
+     fn without_the_feature_the_http_sink_is_the_skipped_sink_warning() {
+@@ -1317,7 +1878,7 @@ mod tests {
+         );
+         let options = options_from(&config, &flags(&[]), &instance);
+         let mut said = Vec::new();
+-        let sinks = build_sinks(&options, dir.path(), &mut said);
++        let (sinks, _) = build_sinks(&options, dir.path(), &mut said);
+         assert!(sinks.is_empty(), "no sink");
+         assert_eq!(said.len(), 1, "one line said: {said:?}");
+         assert_eq!(said[0].0, "http");
+diff --git a/crates/dch/src/telemetry/export.rs b/crates/dch/src/telemetry/export.rs
+new file mode 100644
+index 0000000..3333248
+--- /dev/null
++++ b/crates/dch/src/telemetry/export.rs
+@@ -0,0 +1,284 @@
++//! The OTLP exporter: `OpenTelemetry`'s layer in a slot of its own, gated
++//! per target before any field is formatted, and the flush the exits run.
++//!
++//! The layer is the subscriber's, not a sink's: it reads the span tree and
++//! the events the engine and dch emit, and posts them to the collector on
++//! the runtime's clock. The recorder's own records never ride it, and the
++//! exporter never blocks a producer.
++
++use std::time::Duration;
++
++use dch_telemetry::TelemetryHandle;
++use tracing_subscriber::Registry;
++use tracing_subscriber::layer::Layer;
++
++#[cfg(feature = "telemetry-otel")]
++use dch_telemetry::{Capture, OtlpSinkOptions, Protocol};
++#[cfg(feature = "telemetry-otel")]
++use loopctl::metrics::{MetricsObserver, MetricsRegistry};
++#[cfg(feature = "telemetry-otel")]
++use loopctl_otel::{OtelConfig, OtelMetricsMode, OtelTracingLayer};
++#[cfg(feature = "telemetry-otel")]
++use std::sync::Arc;
++#[cfg(feature = "telemetry-otel")]
++use tracing_subscriber::filter::Targets;
++
++/// The exporter's layer behind an `Arc`, with the gate in front of it.
++///
++/// Two things the `OpenTelemetry` layer itself is not. `Clone`, so the exit's
++/// flush holds a copy beside the subscriber's. And gated: the layer
++/// forwards every field of every span and event it is handed, so what
++/// reaches the collector is decided here, per target and level, before any
++/// field is formatted — dch's lifecycle events at `INFO`, loopctl's engine
++/// tree at `DEBUG` with the prompt switched off upstream, and the content
++/// target only when the sink captures a content class. The gate is this
++/// newtype's own and not a per-layer filter: a filtered layer in a reload
++/// slot has no identity, and panics at its first event.
++///
++/// Without the `telemetry-otel` feature the type stands empty and does
++/// nothing, so the subscriber's shape is the same in every build.
++#[derive(Clone)]
++pub(crate) struct SharedOtel {
++    #[cfg(feature = "telemetry-otel")]
++    layer: Arc<OtelTracingLayer>,
++    #[cfg(feature = "telemetry-otel")]
++    admits: Targets,
++}
++
++#[cfg(feature = "telemetry-otel")]
++impl SharedOtel {
++    /// Whether the gate admits `metadata`'s target at its level.
++    ///
++    /// The `Targets`'s own answer, asked of every span and event before
++    /// the layer sees it.
++    fn admits(&self, metadata: &tracing::Metadata<'_>) -> bool {
++        self.admits
++            .would_enable(metadata.target(), metadata.level())
++    }
++
++    /// Flush what the exporter holds and stop its providers.
++    ///
++    /// The subscriber's copy must be gone first, since the shutdown
++    /// consumes the one layer; a copy still held is the error, and the
++    /// providers stay as they are.
++    ///
++    /// # Errors
++    ///
++    /// A copy of the layer still held elsewhere, or the provider's own
++    /// flush or shutdown failing, in the SDK's words.
++    pub(crate) fn shut_down(self) -> Result<(), String> {
++        let Ok(layer) = Arc::try_unwrap(self.layer) else {
++            return Err("the exporter's layer is still in the subscriber".to_string());
++        };
++        layer.shutdown().map_err(|error| error.to_string())
++    }
++}
++
++/// Build the exporter for `otlp` over the recorder's metrics hooks.
++///
++/// The prompt switch is set once the layer stands: the layer reads nothing
++/// of it, but every span it forwards from here on is recorded under it, so
++/// the tree at `DEBUG` travels without the prompt unless the sink captures
++/// `prompts` — and a table the exporter cannot be built from leaves the
++/// switch where it was, since nothing stands to export under it. A
++/// collector that cannot be reached is not the builder's to know: the
++/// exporter posts on its own clock, and a post that fails is lost there,
++/// with no retry of it — the only refusals here are a configuration the
++/// exporter cannot be built from.
++///
++/// # Errors
++///
++/// The exporter's own reason, in the SDK's words, when the layer cannot be
++/// built from the configuration — an endpoint it cannot parse, a client it
++/// cannot start.
++#[cfg(feature = "telemetry-otel")]
++pub(crate) fn build(
++    otlp: &OtlpSinkOptions,
++    agent: Arc<MetricsObserver>,
++    registry: Arc<MetricsRegistry>,
++) -> Result<SharedOtel, String> {
++    let metrics = match otlp.metrics {
++        dch_telemetry::MetricsMode::Off => None,
++        dch_telemetry::MetricsMode::SpanAttributes => Some(OtelMetricsMode::SpanAttributes),
++        dch_telemetry::MetricsMode::Pipeline => Some(OtelMetricsMode::Pipeline),
++    };
++    let config = OtelConfig {
++        endpoint: otlp.endpoint.clone(),
++        use_grpc: otlp.protocol == Protocol::Grpc,
++        service_name: otlp.service_name.clone(),
++        sample_ratio: 1.0,
++        metrics,
++        observer: Some(agent),
++        registry: Some(registry),
++    };
++    let layer = loopctl_otel::otel_layer(&config).map_err(|error| error.to_string())?;
++    loopctl::tracing_spans::set_prompt_capture(otlp.capture.contains(&Capture::Prompts));
++    let content = otlp.capture.iter().any(|class| {
++        matches!(
++            class,
++            Capture::Prompts | Capture::Responses | Capture::ToolIo
++        )
++    });
++    Ok(SharedOtel {
++        layer: Arc::new(layer),
++        admits: admission(content),
++    })
++}
++
++/// What the gate admits.
++///
++/// dch's own events at `INFO` — the lifecycle events, whose fields are
++/// names and numbers — save the telemetry's own, admitted at `ERROR` alone
++/// since its warnings carry the operator's paths; the engine's span tree,
++/// the provider's forensics and the compactor at `DEBUG`; and the content
++/// target only when `content` is set, since nothing on it is metadata. A
++/// directive admits its target and everything under it, so both
++/// `dch::telemetry` and `dch::content` need their own line to stand apart
++/// from `dch`'s `INFO`.
++#[cfg(feature = "telemetry-otel")]
++pub(crate) fn admission(content: bool) -> Targets {
++    let targets = Targets::new()
++        .with_target("dch", tracing::Level::INFO)
++        .with_target("dch::telemetry", tracing::Level::ERROR)
++        .with_target("loopctl::engine", tracing::Level::DEBUG)
++        .with_target("loopctl::provider::forensics", tracing::Level::DEBUG)
++        .with_target("loopctl::compact", tracing::Level::DEBUG);
++    if content {
++        targets.with_target("dch::content", tracing::Level::DEBUG)
++    } else {
++        targets
++    }
++}
++
++#[cfg(feature = "telemetry-otel")]
++impl Layer<Registry> for SharedOtel {
++    fn on_new_span(
++        &self,
++        attrs: &tracing::span::Attributes<'_>,
++        id: &tracing::span::Id,
++        ctx: tracing_subscriber::layer::Context<'_, Registry>,
++    ) {
++        if self.admits(attrs.metadata()) {
++            self.layer.on_new_span(attrs, id, ctx);
++        }
++    }
++
++    fn on_record(
++        &self,
++        id: &tracing::span::Id,
++        values: &tracing::span::Record<'_>,
++        ctx: tracing_subscriber::layer::Context<'_, Registry>,
++    ) {
++        if ctx
++            .metadata(id)
++            .is_none_or(|metadata| self.admits(metadata))
++        {
++            self.layer.on_record(id, values, ctx);
++        }
++    }
++
++    fn on_event(
++        &self,
++        event: &tracing::Event<'_>,
++        ctx: tracing_subscriber::layer::Context<'_, Registry>,
++    ) {
++        if self.admits(event.metadata()) {
++            self.layer.on_event(event, ctx);
++        }
++    }
++
++    fn on_enter(
++        &self,
++        id: &tracing::span::Id,
++        ctx: tracing_subscriber::layer::Context<'_, Registry>,
++    ) {
++        self.layer.on_enter(id, ctx);
++    }
++
++    fn on_exit(
++        &self,
++        id: &tracing::span::Id,
++        ctx: tracing_subscriber::layer::Context<'_, Registry>,
++    ) {
++        self.layer.on_exit(id, ctx);
++    }
++
++    fn on_close(
++        &self,
++        id: tracing::span::Id,
++        ctx: tracing_subscriber::layer::Context<'_, Registry>,
++    ) {
++        self.layer.on_close(id, ctx);
++    }
++
++    fn on_follows_from(
++        &self,
++        span: &tracing::span::Id,
++        follows: &tracing::span::Id,
++        ctx: tracing_subscriber::layer::Context<'_, Registry>,
++    ) {
++        self.layer.on_follows_from(span, follows, ctx);
++    }
++}
++
++#[cfg(not(feature = "telemetry-otel"))]
++impl Layer<Registry> for SharedOtel {}
++
++/// Flush the exporters a recorder stands behind, within `bound`, from an
++/// exit that cannot await.
++///
++/// The forced exit's: the flush runs on a thread of its own and is given
++/// the bound, and a flush still running when the bound is spent is left to
++/// finish or to end with the process — its tail may be lost, which the
++/// forced close says of everything it drains. A failure is said through
++/// the handle when a sink is left to take it, as the awaiting flush does.
++pub(crate) fn flush_exporters_sync(handle: &TelemetryHandle, bound: Duration) {
++    let Some(flush) = handle.export_flush() else {
++        return;
++    };
++    let worker = std::thread::spawn(move || flush(bound));
++    let started = std::time::Instant::now();
++    while !worker.is_finished() && started.elapsed() < bound {
++        std::thread::sleep(Duration::from_millis(5));
++    }
++    if worker.is_finished()
++        && let Ok(Err(failed)) = worker.join()
++    {
++        let _recorded = handle.record(dch_telemetry::Parts {
++            kind: dch_telemetry::Kind::TelemetrySink,
++            turn: None,
++            call_id: None,
++            span: None,
++            data: serde_json::json!({ "sink": "otlp", "event": "failed", "error": failed }),
++        });
++    }
++}
++
++/// Flush the exporters a recorder stands behind, within `bound`.
++///
++/// The flush is the exporter's own, run off the runtime so a collector that
++/// never answers holds no worker of ours; the bound is the exit's, and a
++/// flush that outlives it is left to finish in the background and its
++/// tail may be lost — the exit's code is never the flush's to change. A
++/// failure is one `telemetry.sink` record through the handle, `sink:
++/// "otlp"`, when a sink is left to take it, and nothing otherwise.
++pub(crate) async fn flush_exporters(handle: &TelemetryHandle, bound: Duration) {
++    let Some(flush) = handle.export_flush() else {
++        return;
++    };
++    let outcome =
++        tokio::time::timeout(bound, tokio::task::spawn_blocking(move || flush(bound))).await;
++    let failed = match outcome {
++        Ok(Ok(Ok(()))) => return,
++        Ok(Ok(Err(error))) => error,
++        Ok(Err(error)) => format!("the exporter's flush could not run: {error}"),
++        Err(_) => format!("the exporter did not flush within {bound:?}"),
++    };
++    let _recorded = handle.record(dch_telemetry::Parts {
++        kind: dch_telemetry::Kind::TelemetrySink,
++        turn: None,
++        call_id: None,
++        span: None,
++        data: serde_json::json!({ "sink": "otlp", "event": "failed", "error": failed }),
++    });
++}
+diff --git a/crates/dch/src/telemetry/install.rs b/crates/dch/src/telemetry/install.rs
+index 170ae5b..b2a5501 100644
+--- a/crates/dch/src/telemetry/install.rs
++++ b/crates/dch/src/telemetry/install.rs
+@@ -30,31 +30,44 @@ use tracing_subscriber::layer::Layered;
+ use tracing_subscriber::layer::SubscriberExt as _;
+ use tracing_subscriber::{Registry, fmt, reload};
+ 
++use super::export::SharedOtel;
++
+ /// The log layer, boxed for its slot over the bare registry.
+ ///
+ /// Boxed because the fmt layer's type changes with `json_logs` and with
+ /// the writer the sink picks, and the slot must hold either shape.
+-pub(crate) type BoxedLayer = Box<dyn tracing_subscriber::Layer<Registry> + Send + Sync>;
++pub(crate) type BoxedLayer =
++    Box<dyn tracing_subscriber::Layer<Layered<OtelSlot, Registry>> + Send + Sync>;
+ 
+ /// The log slot: the fmt layer, or nothing.
+ ///
+ /// Nothing when nothing asked for a log; the slot still stands in the
+ /// registry, so a layer can be put in later without touching the
+ /// subscriber.
+-type LogSlot = reload::Layer<Option<BoxedLayer>, Registry>;
++type LogSlot = reload::Layer<Option<BoxedLayer>, Layered<OtelSlot, Registry>>;
++
++/// The OTLP exporter's slot: `OpenTelemetry`'s layer, or nothing.
++///
++/// First in the registry, since the exporter is typed on the bare registry
++/// — the `OpenTelemetry` layer is written for it and nothing else — and
++/// empty until `configure` finds an `otlp` table to build it from. The
++/// empty slot stands in every build, so the subscriber's shape does not
++/// depend on the feature.
++type OtelSlot = reload::Layer<Option<SharedOtel>, Registry>;
+ 
+ /// The log slot as it stands in the registry: behind the directive filter.
+ ///
+ /// The filter is a shell built with the registry — that is where a
+ /// per-layer filter is given its identity, and one swapped in later never
+ /// gets one — while the directive it applies is replaced inside it.
+-type FilteredLog = tracing_subscriber::filter::Filtered<LogSlot, Directive, Registry>;
++type FilteredLog =
++    tracing_subscriber::filter::Filtered<LogSlot, Directive, Layered<OtelSlot, Registry>>;
+ 
+-/// The registry once the log slot stands in it.
++/// The registry once the exporter's and the log's slots stand in it.
+ ///
+ /// The subscriber the telemetry slot is written for: a layer is typed on
+-/// the subscriber it is added to, and the telemetry slot is added second.
+-type RegistryWithLog = Layered<FilteredLog, Registry>;
++/// the subscriber it is added to, and the telemetry slot is added last.
++type RegistryWithLog = Layered<FilteredLog, Layered<OtelSlot, Registry>>;
+ 
+ /// The layers the telemetry slot holds: the relay over the recorder's
+ /// handle.
+@@ -139,7 +152,7 @@ pub(crate) struct TracingInstall {
+     /// Swapped at most once per run, by `configure`: whenever a log is asked
+     /// for — the variable's or the configuration's — in the shape
+     /// `json_logs` names.
+-    log: reload::Handle<Option<BoxedLayer>, Registry>,
++    log: reload::Handle<Option<BoxedLayer>, Layered<OtelSlot, Registry>>,
+ 
+     /// The directive the log slot filters by.
+     ///
+@@ -155,6 +168,15 @@ pub(crate) struct TracingInstall {
+     /// recorder runs.
+     layers: reload::Handle<Option<ExportLayers>, RegistryWithLog>,
+ 
++    /// The exporter's slot's handle: `OpenTelemetry`'s layer.
++    ///
++    /// Empty until `configure` finds an `otlp` table it can build the
++    /// exporter from; emptied again by the exit's flush, which consumes
++    /// the layer. Only a build that can build the exporter keeps the
++    /// handle; the slot itself stands in every build.
++    #[cfg(feature = "telemetry-otel")]
++    otel: reload::Handle<Option<SharedOtel>, Registry>,
++
+     /// Whether this invocation hosts the TUI.
+     ///
+     /// Decides the log's sink: a TUI on a terminal writes its log to a
+@@ -192,7 +214,7 @@ pub(crate) struct TracingInstall {
+     /// detached handle must keep its own or every swap reports the
+     /// subscriber gone.
+     #[cfg(test)]
+-    slots: Option<Box<(FilteredLog, TelemetrySlot)>>,
++    slots: Option<Box<(OtelSlot, FilteredLog, TelemetrySlot)>>,
+ }
+ 
+ /// Install the subscriber and return its handle.
+@@ -203,10 +225,11 @@ pub(crate) struct TracingInstall {
+ /// subscriber already in place is reported once and leaves handles whose
+ /// slots are nobody's.
+ pub(crate) fn install(tui_mode: bool) -> TracingInstall {
+-    let (log_slot, telemetry_slot, installed) =
++    let (otel_slot, log_slot, telemetry_slot, installed) =
+         TracingInstall::build(tui_mode, std::env::var_os("RUST_LOG"));
+     try_set_global(
+         tracing_subscriber::registry()
++            .with(otel_slot)
+             .with(log_slot)
+             .with(telemetry_slot),
+     );
+@@ -221,9 +244,9 @@ impl TracingInstall {
+     /// process's subscriber or its environment.
+     #[cfg(test)]
+     pub(crate) fn detached(tui_mode: bool, rust_log: Option<&OsStr>) -> Self {
+-        let (log_slot, telemetry_slot, mut installed) =
++        let (otel_slot, log_slot, telemetry_slot, mut installed) =
+             Self::build(tui_mode, rust_log.map(ToOwned::to_owned));
+-        installed.slots = Some(Box::new((log_slot, telemetry_slot)));
++        installed.slots = Some(Box::new((otel_slot, log_slot, telemetry_slot)));
+         installed
+     }
+ 
+@@ -308,6 +331,32 @@ impl TracingInstall {
+         }
+     }
+ 
++    /// Put the exporter's layer in its slot, or take it out.
++    ///
++    /// Set once by `configure` when an `otlp` table builds an exporter, and
++    /// emptied by the exit before the flush consumes the layer.
++    #[cfg(feature = "telemetry-otel")]
++    pub(crate) fn set_otel(&self, layer: Option<SharedOtel>) {
++        match self.otel.modify(move |slot| *slot = layer) {
++            Ok(()) => {
++                self.swaps.fetch_add(1, Ordering::Relaxed);
++            }
++            Err(err) => {
++                crate::signals::report(&format!("dch: telemetry exporter not loaded: {err}"));
++            }
++        }
++    }
++
++    /// The exporter slot's own handle, for the exit's flush.
++    ///
++    /// The flush empties the slot before it consumes the layer, since the
++    /// shutdown takes the one copy left; the handle is a clone of the
++    /// slot's, valid as long as the registry is.
++    #[cfg(feature = "telemetry-otel")]
++    pub(crate) fn otel_handle(&self) -> reload::Handle<Option<SharedOtel>, Registry> {
++        self.otel.clone()
++    }
++
+     /// How many swaps the slots have taken.
+     ///
+     /// The tests' handle on `configure`'s one promise at `off`: that it
+@@ -332,16 +381,26 @@ impl TracingInstall {
+             .layers
+             .with_current(|slot| slot.as_ref().map_or(0, Vec::len))
+             .unwrap_or(0);
+-        log + layers
++        #[cfg(feature = "telemetry-otel")]
++        let otel = self
++            .otel
++            .with_current(|slot| usize::from(slot.is_some()))
++            .unwrap_or(0);
++        #[cfg(not(feature = "telemetry-otel"))]
++        let otel = 0;
++        log + layers + otel
+     }
+ 
+-    /// The two slot layers — the log one behind the directive — and the
++    /// The three slot layers — the log one behind the directive — and the
+     /// handle over them.
+     ///
+     /// Built together because the handle's weak references must have their
+     /// layers to refer to: in the process the registry keeps the layers for
+     /// the run, and a test that attaches none keeps its own.
+-    fn build(tui_mode: bool, rust_log: Option<OsString>) -> (FilteredLog, TelemetrySlot, Self) {
++    fn build(
++        tui_mode: bool,
++        rust_log: Option<OsString>,
++    ) -> (OtelSlot, FilteredLog, TelemetrySlot, Self) {
+         let config_dir = dch_config::config_dir();
+         let asked = log_requested(rust_log.as_deref());
+         let initial = if asked {
+@@ -357,10 +416,15 @@ impl TracingInstall {
+             EnvFilter::new(LOG_OFF)
+         }));
+         let (telemetry_slot, layers): (TelemetrySlot, _) = reload::Layer::new(None);
++        let (otel_slot, otel): (OtelSlot, _) = reload::Layer::new(None);
++        #[cfg(not(feature = "telemetry-otel"))]
++        drop(otel);
+         let installed = Self {
+             log,
+             directive: Arc::clone(&directive),
+             layers,
++            #[cfg(feature = "telemetry-otel")]
++            otel,
+             tui_mode,
+             rust_log,
+             config_dir,
+@@ -369,6 +433,7 @@ impl TracingInstall {
+             slots: None,
+         };
+         (
++            otel_slot,
+             log_slot.with_filter(Directive(directive)),
+             telemetry_slot,
+             installed,
+@@ -386,11 +451,14 @@ impl TracingInstall {
+ /// never a cached `never` or `always`, since the directive may change.
+ pub(crate) struct Directive(Arc<RwLock<EnvFilter>>);
+ 
+-impl tracing_subscriber::layer::Filter<Registry> for Directive {
++impl<S> tracing_subscriber::layer::Filter<S> for Directive
++where
++    S: tracing::Subscriber + for<'lookup> tracing_subscriber::registry::LookupSpan<'lookup>,
++{
+     fn enabled(
+         &self,
+         metadata: &tracing::Metadata<'_>,
+-        ctx: &tracing_subscriber::layer::Context<'_, Registry>,
++        ctx: &tracing_subscriber::layer::Context<'_, S>,
+     ) -> bool {
+         let Ok(directive) = self.0.read() else {
+             return false;
+@@ -481,14 +549,14 @@ where
+     W: for<'writer> MakeWriter<'writer> + Send + Sync + 'static,
+ {
+     if json {
+-        fmt::Layer::<Registry>::default()
++        fmt::Layer::<Layered<OtelSlot, Registry>>::default()
+             .json()
+             .with_target(false)
+             .with_ansi(ansi)
+             .with_writer(writer)
+             .boxed()
+     } else {
+-        fmt::Layer::<Registry>::default()
++        fmt::Layer::<Layered<OtelSlot, Registry>>::default()
+             .with_target(false)
+             .with_ansi(ansi)
+             .with_writer(writer)
+@@ -600,6 +668,13 @@ fn log_open_failure_notice(path: &std::path::Path, err: &std::io::Error) -> Stri
+ mod tests {
+     use super::*;
+ 
++    /// A bare registry with the exporter's empty slot standing in it, the
++    /// base a log layer is typed on.
++    fn bare_registry() -> Layered<OtelSlot, Registry> {
++        let (slot, _handle): (OtelSlot, _) = reload::Layer::new(None);
++        tracing_subscriber::registry().with(slot)
++    }
++
+     use crate::telemetry::test_support::{Buffer, CAPTURE_LOCK, ensure_benign_global};
+ 
+     #[test]
+@@ -909,7 +984,7 @@ mod tests {
+         ensure_benign_global();
+         let buffer = Buffer::default();
+         let layer = shaped(buffer.clone(), false, true);
+-        tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
++        tracing::subscriber::with_default(bare_registry().with(layer), || {
+             tracing::info!(target: "dch::guard", "a line");
+             tracing::warn!(target: "dch::guard", count = 2, "another");
+         });
+@@ -943,7 +1018,7 @@ mod tests {
+         let buffer = Buffer::default();
+         let layer = shaped(buffer.clone(), false, false);
+         tracing::subscriber::with_default(
+-            tracing_subscriber::registry().with(layer),
++            bare_registry().with(layer),
+             || tracing::info!(target: "dch::guard", "plain words"),
+         );
+         let text = buffer.text();
+diff --git a/crates/dch/src/telemetry/shutdown.rs b/crates/dch/src/telemetry/shutdown.rs
+index 7afcedf..cff9c18 100644
+--- a/crates/dch/src/telemetry/shutdown.rs
++++ b/crates/dch/src/telemetry/shutdown.rs
+@@ -8,9 +8,18 @@ use dch_telemetry::{Closing, TelemetryHandle};
+ ///
+ /// The process is leaving; the close is written the moment the recorder sees
+ /// the stop, so the bound covers the drain of whatever else is queued, not
+-/// the close itself.
++/// the close itself. The exporters are flushed first under half of it, and
++/// may lose their tail — the one bound, shared, so a collector that never
++/// answers costs the forced exit the bound and its half, not two bounds.
+ const FORCED_BOUND: Duration = Duration::from_millis(500);
+ 
++/// The exporters' share of the forced exit's bound.
++///
++/// Half of it: the recorder's forced close takes the whole of its own
++/// after, so the exit's worst case against a collector that never answers
++/// is the one bound and its half, not two bounds.
++const EXPORTER_BOUND: Duration = Duration::from_millis(250);
++
+ /// Close the session as forced out, and stop the recorder within the bound.
+ ///
+ /// A signal bridge's force hook calls this before it exits the process —
+@@ -22,6 +31,7 @@ const FORCED_BOUND: Duration = Duration::from_millis(500);
+ /// process may not wait — and then drains what it can while the bound
+ /// lasts. A disabled handle writes nothing and returns at once.
+ pub(crate) fn forced(handle: &TelemetryHandle) {
++    super::export::flush_exporters_sync(handle, EXPORTER_BOUND);
+     let _report = handle.shutdown_closing(FORCED_BOUND, Closing::Forced);
+ }
+ 
+@@ -31,6 +41,41 @@ mod tests {
+ 
+     use super::*;
+ 
++    #[test]
++    fn the_forced_hook_hands_the_exporter_half_the_bound() {
++        // The one bound is shared: the exporter's flush is given half of it
++        // and the recorder's forced close the whole of its own, so a
++        // collector that never answers costs the exit no more than the
++        // bound in all. Read off the bound the flush was called with, not
++        // off a clock: the figure is the contract, and a timing would only
++        // re-measure the machine.
++        let dir = tempfile::tempdir().expect("a tempdir");
++        let mut file = dch_telemetry::config::FileSinkOptions::new("forced".to_string());
++        file.dir = Some(dir.path().join("telemetry"));
++        let sink = dch_telemetry::FileSink::new(&file, dir.path()).expect("the file sink opens");
++        let options = dch_telemetry::TelemetryOptions {
++            policy: dch_telemetry::ContentPolicy::with_default_capture(dch_telemetry::Detail::Full),
++            ..dch_telemetry::TelemetryOptions::defaults()
++        };
++        let (handle, _join) = dch_telemetry::Recorder::spawn(options, vec![Box::new(sink)], None);
++        let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
++        let recorder = std::sync::Arc::clone(&seen);
++        handle.set_export_flush(std::sync::Arc::new(move |bound| {
++            *recorder
++                .lock()
++                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(bound);
++            Ok(())
++        }));
++        forced(&handle);
++        assert_eq!(
++            *seen
++                .lock()
++                .unwrap_or_else(std::sync::PoisonError::into_inner),
++            Some(EXPORTER_BOUND),
++            "the exporter's flush is given its share of the bound: {EXPORTER_BOUND:?} of {FORCED_BOUND:?}"
++        );
++    }
++
+     #[test]
+     fn the_forced_hook_on_a_disabled_handle_returns_at_once() {
+         // Nothing runs, so nothing is closed: the disabled report, and no
+diff --git a/crates/dch/src/tui/session.rs b/crates/dch/src/tui/session.rs
+index 46cfd08..74de048 100644
+--- a/crates/dch/src/tui/session.rs
++++ b/crates/dch/src/tui/session.rs
+@@ -610,6 +610,7 @@ pub(crate) async fn run_tui_session(
+         &exit_saver,
+         state.todos_undone_captured(),
+     );
++    crate::telemetry::flush_exporters(&telemetry.0, std::time::Duration::from_secs(2)).await;
+     tokio::task::spawn_blocking(move || drop(telemetry))
+         .await
+         .ok();
+diff --git a/crates/dch/tests/telemetry.rs b/crates/dch/tests/telemetry.rs
+index 5434cc4..a2787a2 100644
+--- a/crates/dch/tests/telemetry.rs
++++ b/crates/dch/tests/telemetry.rs
+@@ -21,7 +21,7 @@
+ 
+ mod common;
+ 
+-#[cfg(feature = "telemetry-http")]
++#[cfg(any(feature = "telemetry-http", feature = "telemetry-otel"))]
+ use common::ScriptedServer;
+ use common::{CannedServer, Sandbox, sse_text_turn, sse_tool_call_turn};
+ use serde_json::json;
+@@ -408,6 +408,188 @@ fn a_headless_run_writes_its_story_in_order() {
+         .expect("the last line parses");
+ }
+ 
++/// Whether `body` holds `marker`'s bytes, as the protobuf carries a string.
++#[cfg(feature = "telemetry-otel")]
++fn holds(body: &[u8], marker: &str) -> bool {
++    body.windows(marker.len())
++        .any(|window| window == marker.as_bytes())
++}
++
++/// The OTLP collector's requests to `/v1/traces`: path, content type and
++/// body, as the scripted server took them.
++#[cfg(feature = "telemetry-otel")]
++fn traces_at(collector: &ScriptedServer) -> Vec<(String, Vec<u8>)> {
++    collector
++        .requests()
++        .into_iter()
++        .filter(|served| served.path.ends_with("/v1/traces"))
++        .map(|served| {
++            let content_type = served
++                .headers
++                .iter()
++                .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
++                .map_or_else(String::new, |(_, value)| value.clone());
++            (content_type, served.body.into_bytes())
++        })
++        .collect()
++}
++
++/// A sandbox whose telemetry exports to `collector`, beside a file sink,
++/// answering `answer` to the one prompt.
++#[cfg(feature = "telemetry-otel")]
++fn exporting(answer: &str, collector: &ScriptedServer, capture: &str) -> Sandbox {
++    let sandbox = Sandbox::with_server(CannedServer::sse(vec![sse_text_turn(answer)]));
++    sandbox.extend_config(&format!(
++        "[telemetry]\ndetail = \"full\"\n[[telemetry.sinks]]\ntype = \"file\"\n\
++         \n[[telemetry.sinks]]\ntype = \"otlp\"\nendpoint = \"{}\"\ncapture = [{capture}]\n",
++        collector.url().trim_end_matches('/')
++    ));
++    sandbox
++}
++
++#[cfg(feature = "telemetry-otel")]
++#[test]
++fn otlp_spans_reach_an_in_process_collector() {
++    // A scripted run with an otlp sink: the process exits through its
++    // flush, and the collector holds a POST to `/v1/traces` with the
++    // protobuf content type whose body names the run span `invoke_agent`
++    // — the tree travelled, and the exit's flush landed it, since the
++    // process is gone before the collector is read.
++    let collector = ScriptedServer::start(Vec::new());
++    let sandbox = exporting("a plain answer", &collector, "");
++    let out = sandbox.dch(&["--telemetry", "do the thing"]);
++    assert!(
++        out.status.success(),
++        "the run completes: {}",
++        String::from_utf8_lossy(&out.stderr)
++    );
++    let traces = traces_at(&collector);
++    assert!(!traces.is_empty(), "a traces request reached the collector");
++    for (content_type, body) in &traces {
++        assert_eq!(
++            content_type, "application/x-protobuf",
++            "OTLP over HTTP, protobuf on the wire: {content_type}"
++        );
++        assert!(
++            holds(body, "invoke_agent"),
++            "the run span's name is in the body ({} bytes)",
++            body.len()
++        );
++    }
++}
++
++#[cfg(feature = "telemetry-otel")]
++#[test]
++fn no_message_content_is_on_any_exported_span_by_default() {
++    // The prompt and the answer carry unique markers and the sink captures
++    // nothing: no traces body holds either, while the span tree itself does
++    // travel. The file beside the exporter holds both, as the operator's own
++    // disk does.
++    let collector = ScriptedServer::start(Vec::new());
++    let sandbox = exporting("ANSWER-MARK-7f3a", &collector, "");
++    let out = sandbox.dch(&["--telemetry", "PROMPT-MARK-91c0"]);
++    assert!(out.status.success(), "{:?}", out.status.code());
++    let traces = traces_at(&collector);
++    assert!(!traces.is_empty(), "the span tree travelled");
++    for (_, body) in &traces {
++        assert!(
++            !holds(body, "PROMPT-MARK-91c0"),
++            "the prompt left the machine: {} bytes",
++            body.len()
++        );
++        assert!(
++            !holds(body, "ANSWER-MARK-7f3a"),
++            "the answer left the machine: {} bytes",
++            body.len()
++        );
++    }
++    let files = all_session_events(&sandbox.telemetry_dir());
++    let text: String = files
++        .iter()
++        .map(|file| std::fs::read_to_string(file).expect("the file reads"))
++        .collect();
++    assert!(
++        text.contains("PROMPT-MARK-91c0") && text.contains("ANSWER-MARK-7f3a"),
++        "and both are in the operator's own file"
++    );
++}
++
++#[cfg(feature = "telemetry-otel")]
++#[test]
++fn the_prompt_is_absent_from_exported_turn_spans_unless_captured() {
++    // The turn span records its query only while the upstream switch is on,
++    // and the exporter turns it on only for a sink that captures `prompts`:
++    // with the class listed the prompt marker is in a traces body, and
++    // without it the tree travels — `invoke_agent` present — minus the
++    // prompt.
++    let collector = ScriptedServer::start(Vec::new());
++    let sandbox = exporting("fine", &collector, "");
++    let out = sandbox.dch(&["--telemetry", "QUERY-MARK-5be1"]);
++    assert!(out.status.success());
++    let plain = traces_at(&collector);
++    assert!(!plain.is_empty(), "the tree travelled");
++    assert!(
++        plain
++            .iter()
++            .all(|(_, body)| !holds(body, "QUERY-MARK-5be1")),
++        "no prompt without the class"
++    );
++
++    let collector = ScriptedServer::start(Vec::new());
++    let sandbox = exporting("fine", &collector, "\"prompts\"");
++    let out = sandbox.dch(&["--telemetry", "QUERY-MARK-5be1"]);
++    assert!(out.status.success());
++    let captured = traces_at(&collector);
++    assert!(
++        captured
++            .iter()
++            .any(|(_, body)| holds(body, "QUERY-MARK-5be1")),
++        "the prompt on the turn span once its class is captured: {} bodies",
++        captured.len()
++    );
++}
++
++#[cfg(feature = "telemetry-otel")]
++#[test]
++fn an_unreachable_collector_costs_the_run_nothing() {
++    // A collector that refuses the connection: the run completes with the
++    // same answer, its file holds the run's records as the same run without
++    // the exporter would, and the exit is not held past its bounds.
++    let plain = Sandbox::with_server(CannedServer::sse(vec![sse_text_turn("unreachable fine")]));
++    plain.extend_config("[telemetry]\ndetail = \"full\"\n");
++    let without = plain.dch(&["--telemetry", "do the thing"]);
++    assert!(without.status.success());
++
++    let sandbox = Sandbox::with_server(CannedServer::sse(vec![sse_text_turn("unreachable fine")]));
++    sandbox.extend_config(
++        "[telemetry]\ndetail = \"full\"\n[[telemetry.sinks]]\ntype = \"file\"\n\
++         \n[[telemetry.sinks]]\ntype = \"otlp\"\nendpoint = \"http://127.0.0.1:1\"\n",
++    );
++    let started = std::time::Instant::now();
++    let with = sandbox.dch(&["--telemetry", "do the thing"]);
++    assert!(with.status.success(), "{:?}", with.status.code());
++    assert_eq!(
++        String::from_utf8_lossy(&with.stdout),
++        String::from_utf8_lossy(&without.stdout),
++        "the same run on the screen"
++    );
++    assert!(
++        started.elapsed() < std::time::Duration::from_secs(20),
++        "and not held by the exporter: {:?}",
++        started.elapsed()
++    );
++    let files = all_session_events(&sandbox.telemetry_dir());
++    let kinds: Vec<String> = files
++        .iter()
++        .flat_map(|file| records_of(file))
++        .map(|record| record["kind"].as_str().unwrap_or_default().to_owned())
++        .collect();
++    assert!(
++        kinds.contains(&"run.end".to_owned()) && kinds.contains(&"session.close".to_owned()),
++        "the run recorded to the end: {kinds:?}"
++    );
++}
++
+ /// Every record in one events file, parsed.
+ fn records_of(path: &std::path::Path) -> Vec<serde_json::Value> {
+     std::fs::read_to_string(path)
+diff --git a/xtask/src/boundary.rs b/xtask/src/boundary.rs
+index a4fc192..58bac10 100644
+--- a/xtask/src/boundary.rs
++++ b/xtask/src/boundary.rs
+@@ -82,7 +82,7 @@ fn is_dch_crate(dep: &str) -> bool {
+ /// dependency it exists to redirect; a new foreign path dep fails the
+ /// rule bridged or not.
+ fn is_bridge_family(name: &str) -> bool {
+-    name == "loopctl" || name == "loopctl-derive"
++    name == "loopctl" || name == "loopctl-derive" || name == "loopctl-otel"
+ }
+ 
+ /// The git URL the bridge redirects.
+@@ -206,7 +206,8 @@ impl<'a> Checker<'a> {
+     /// uncommitted sibling `loopctl` work through this workspace: an
+     /// uncommitted `.cargo/config.toml` `[patch]` redirects the git
+     /// dependency to the sibling checkout. Under that declaration rule 5
+-    /// spares path-resolved `loopctl`/`loopctl-derive` — every other
++    /// spares path-resolved `loopctl`, `loopctl-derive` and `loopctl-otel` —
++    /// every other
+     /// foreign path dependency still violates, so the carve-out cannot
+     /// launder a new one — and `run_check` prints a notice for each
+     /// spared crate so a bridged run never reads as a clean-graph pass.
+@@ -471,7 +472,8 @@ impl<'a> Checker<'a> {
+     /// reproducible record of what was built. The sole exception is the
+     /// declared local bridge
+     /// ([`check_with_local_bridge`](Checker::check_with_local_bridge)):
+-    /// when one is active, path-resolved `loopctl`/`loopctl-derive`
++    /// when one is active, path-resolved `loopctl`, `loopctl-derive` and
++    /// `loopctl-otel`
+     /// are the sanctioned sibling-patch workflow and pass — nothing
+     /// else ever does.
+     fn rule_no_foreign_path_deps(&self, local_bridge: bool) -> Vec<Violation> {
+@@ -1006,6 +1008,10 @@ mod tests {
+             &path_pkg("loopctl", &["serde", "tokio"]),
+         );
+         ws.push(path_pkg("loopctl-derive", &["syn"]));
++        ws.push(path_pkg(
++            "loopctl-otel",
++            &["loopctl", "opentelemetry", "tracing-opentelemetry"],
++        ));
+         let bridged = Checker::new(&ws).check_with_local_bridge(true);
+         assert!(
+             bridged.is_empty(),
+@@ -1015,8 +1021,9 @@ mod tests {
+         let unbridged = Checker::new(&ws).check_with_local_bridge(false);
+         assert!(
+             has_violation(&unbridged, "loopctl", "outside the workspace")
+-                && has_violation(&unbridged, "loopctl-derive", "outside the workspace"),
+-            "without the declaration the same graph violates rule 5 for both: \
++                && has_violation(&unbridged, "loopctl-derive", "outside the workspace")
++                && has_violation(&unbridged, "loopctl-otel", "outside the workspace"),
++            "without the declaration the same graph violates rule 5 for all three: \
+              {unbridged:?}"
+         );
+     }

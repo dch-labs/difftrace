@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased — 0.12.0-alpha.1, the rewrite branch]
+## [Unreleased — 0.12.0-alpha.2, the rewrite branch]
 
 ### Added
 
@@ -154,6 +154,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   ceiling) and reject the knob loudly when it is set.
 
 ### Fixed
+
+- **A finding whose mechanism cites the region in prose is no longer
+  demoted to a weak lead** — the mechanism gate mined `path:line`
+  cites by whitespace-splitting, so a range (`config.rs:621-626`), a
+  bare filename (`config.rs:621` against the region
+  `crates/dch-telemetry/src/config.rs`), a trailing `).`, or a bare
+  line reference (`run()'s doc (5298-5300)`, `line 386`) anchored
+  nothing: across 28 dch runs every one of 602 findings was weakened
+  (419 for `mechanism-cites-no-region-line` alone, 129 of them
+  warnings and one critical) and every verdict read "Good to go" while
+  the transcript listed the defects as unverified leads. A scanner now
+  reads `path:N`, `path:N-M`/`N–M`, continuation lists (`path:N, M`),
+  parenthesised, `line`/`lines`/`at` bare references with an optional
+  `~`/`L` prefix, and `:N`, resolving a bare filename only against the
+  region file; a bare range must lie wholly inside the region span, a
+  digit run that runs into a word (`80x24`) is not a cite, `L2 norm`
+  in free prose is not a cite, and a mechanism that names no line is
+  still weakened. Repair mines the same resolved cites, and
+  `evidence[]` accepts `path:N-M` as both endpoints instead of
+  counting it discarded. Replaying the 25 recorded dch runs anchors
+  388 of the 428 previously demoted mechanisms. Pinned by
+  `every_prose_cite_form_anchors_a_finding_to_the_region`,
+  `prose_without_a_region_line_still_fails_the_gate`,
+  `repair_fills_evidence_from_a_region_resolved_prose_cite`,
+  `a_range_evidence_entry_becomes_both_endpoints_and_is_never_discarded`
+  and `tests/mechanism_cite_regression.rs` against a recorded finding.
 
 - **A last-line `-- x` to `++ y` exchange parses at end of file** — the
   predecessor-aware swallow guard still rejected a legitimate 1:1

@@ -1,0 +1,37 @@
+{
+ "run": "dch-1796332857-bba8f3e533b5844abc5f07cb2daad88173c390b9",
+ "base": "a615c4ab88a2d07a95dc3c7d33451e9ae7a5df3b",
+ "head": "bba8f3e533b5844abc5f07cb2daad88173c390b9",
+ "region_file": "crates/dch-telemetry/src/config.rs",
+ "mechanism": "The new OtlpSinkOptions.headers doc (config.rs:621-626) promises the values are \"Sent on every export request; a collector's authentication rides here\". The binary resolves them into the options (crates/dch/src/telemetry/configure.rs:333, 346), build_sinks passes the options to the exporter (configure.rs:615), and export::build is the only consumer — but it builds OtelConfig with a complete struct literal (crates/dch/src/telemetry/export.rs:105-113: endpoint, use_grpc, service_name, sample_ratio, metrics, observer, registry) that has no headers field, then loopctl_otel::otel_layer builds from that config alone (export.rs:114). A workspace-wide search shows the only reader of otlp.headers is the masked Debug impl at config.rs:646-650. An operator who configures an authenticated collector gets an exporter that posts without the credential; the collector rejects every export and the run loses its telemetry silently, with no skip notice (the unset_headers skip at configure.rs:588-599 only covers unread variables, not resolved-but-unused ones).\n",
+ "evidence": [
+  {
+   "file": "crates/dch-telemetry/src/config.rs",
+   "line": 621
+  },
+  {
+   "file": "crates/dch-telemetry/src/config.rs",
+   "line": 624
+  },
+  {
+   "file": "crates/dch-telemetry/src/config.rs",
+   "line": 646
+  },
+  {
+   "file": "crates/dch/src/telemetry/configure.rs",
+   "line": 333
+  },
+  {
+   "file": "crates/dch/src/telemetry/export.rs",
+   "line": 105
+  },
+  {
+   "file": "crates/dch/src/telemetry/export.rs",
+   "line": 114
+  }
+ ],
+ "title": "OTLP headers are resolved and documented as sent, but no code sends them",
+ "severity": "warning",
+ "aspect": "api-contract",
+ "claim": "in-diff"
+}

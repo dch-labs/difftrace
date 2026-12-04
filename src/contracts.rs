@@ -690,39 +690,356 @@ pub enum FindingFailure {
 }
 
 fn mechanism_cites_region(mechanism: &str, region: &Region, authority: &CiteAuthority<'_>) -> bool {
-    mechanism.split_whitespace().any(|word| {
-        let Some(cite) = mechanism_cite(word, mechanism) else {
-            return false;
-        };
-        let inside_span = cite.file == region.file
-            && cite.line >= region.start
-            && cite.line <= region.end
-            && authority.admits(region, &cite);
-        inside_span || (cite.file == region.file && authority.served_admits(&cite.file, cite.line))
+    mine_region_cites(mechanism, region)
+        .into_iter()
+        .any(|cite| {
+            let inside_span = cite.file == region.file
+                && cite.line >= region.start
+                && cite.line <= region.end
+                && authority.admits(region, &cite);
+            inside_span
+                || (cite.file == region.file && authority.served_admits(&cite.file, cite.line))
+        })
+}
+
+#[derive(Default)]
+struct Scan {
+    paths: Vec<PathCite>,
+    bares: Vec<BareCite>,
+}
+
+struct PathCite {
+    path: String,
+    lo: u32,
+    hi: Option<u32>,
+}
+
+struct BareCite {
+    file: Option<String>,
+    lo: u32,
+    hi: Option<u32>,
+}
+
+const LINE_KEYWORDS: [&str; 3] = ["lines", "line", "at"];
+
+fn is_path_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '.' | '/' | '-' | '\\' | ':')
+}
+
+fn is_path_like(path: &str) -> bool {
+    path.contains('.') || path.contains('/')
+}
+
+fn digit_at(chars: &[char], k: usize) -> bool {
+    chars.get(k).is_some_and(char::is_ascii_digit)
+}
+
+fn word_before(chars: &[char], k: usize) -> bool {
+    k > 0
+        && chars
+            .get(k.saturating_sub(1))
+            .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+}
+
+fn line_ref_at(chars: &[char], k: &mut usize) -> bool {
+    while matches!(chars.get(*k), Some('~' | '≈')) {
+        *k = k.saturating_add(1);
+    }
+    if matches!(chars.get(*k), Some('L' | 'l')) && digit_at(chars, k.saturating_add(1)) {
+        *k = k.saturating_add(1);
+    }
+    digit_at(chars, *k)
+}
+
+fn skip_spaces(chars: &[char], k: &mut usize) {
+    while chars.get(*k).is_some_and(|c| c.is_whitespace()) {
+        *k = k.saturating_add(1);
+    }
+}
+
+fn parse_digits(chars: &[char], k: &mut usize) -> Option<u32> {
+    let start = *k;
+    while digit_at(chars, *k) {
+        *k = k.saturating_add(1);
+    }
+    if *k == start {
+        return None;
+    }
+    chars
+        .get(start..*k)
+        .unwrap_or_default()
+        .iter()
+        .collect::<String>()
+        .parse()
+        .ok()
+}
+
+fn parse_span(chars: &[char]) -> Option<(u32, Option<u32>, usize)> {
+    let mut k = 0;
+    let lo = parse_digits(chars, &mut k)?;
+    let mut hi = None;
+    if matches!(chars.get(k), Some('-' | '–')) {
+        let mut after = k.saturating_add(1);
+        if let Some(parsed) = parse_digits(chars, &mut after) {
+            if parsed < lo {
+                return None;
+            }
+            hi = Some(parsed);
+            k = after;
+        }
+    }
+    if chars
+        .get(k)
+        .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+    {
+        return None;
+    }
+    Some((lo, hi, k))
+}
+
+#[must_use]
+pub fn parse_line_span(raw: &str) -> Option<(u32, Option<u32>)> {
+    let chars: Vec<char> = raw.trim().chars().collect();
+    let (lo, hi, used) = parse_span(&chars)?;
+    (used == chars.len()).then_some((lo, hi))
+}
+
+fn path_start(chars: &[char], colon: usize) -> usize {
+    let mut start = colon;
+    while start > 0
+        && chars
+            .get(start.saturating_sub(1))
+            .is_some_and(|c| is_path_char(*c))
+    {
+        start = start.saturating_sub(1);
+    }
+    start
+}
+
+fn keyword_at(chars: &[char], k: usize) -> Option<usize> {
+    if word_before(chars, k) {
+        return None;
+    }
+    LINE_KEYWORDS.iter().find_map(|keyword| {
+        let fits = keyword.chars().enumerate().all(|(offset, expected)| {
+            chars
+                .get(k.saturating_add(offset))
+                .is_some_and(|found| found.eq_ignore_ascii_case(&expected))
+        });
+        fits.then(|| k.saturating_add(keyword.len()))
+            .filter(|after| chars.get(*after).is_some_and(|c| c.is_whitespace()))
     })
+}
+
+fn is_and(chars: &[char], k: usize) -> bool {
+    ['a', 'n', 'd']
+        .iter()
+        .enumerate()
+        .all(|(offset, expected)| chars.get(k.saturating_add(offset)) == Some(expected))
+        && chars
+            .get(k.saturating_add(3))
+            .is_some_and(|c| c.is_whitespace())
+}
+
+fn parse_bare_list(chars: &[char], mut k: usize, file: Option<&str>, scan: &mut Scan) -> usize {
+    while let Some((lo, hi, used)) = parse_span(chars.get(k..).unwrap_or_default()) {
+        scan.bares.push(BareCite {
+            file: file.map(str::to_owned),
+            lo,
+            hi,
+        });
+        k = k.saturating_add(used);
+        let mut next = k;
+        skip_spaces(chars, &mut next);
+        let step = if chars.get(next) == Some(&',') {
+            1
+        } else if is_and(chars, next) {
+            3
+        } else {
+            break;
+        };
+        next = next.saturating_add(step);
+        skip_spaces(chars, &mut next);
+        if !digit_at(chars, next) {
+            break;
+        }
+        k = next;
+    }
+    k
+}
+
+fn opens_call(chars: &[char], k: usize) -> bool {
+    k > 0
+        && chars
+            .get(k.saturating_sub(1))
+            .is_some_and(|c| c.is_alphanumeric() || *c == '_' || *c == ')')
+}
+
+fn path_cite_at(chars: &[char], colon: usize) -> Option<(String, u32, Option<u32>, usize)> {
+    let (lo, hi, used) = parse_span(chars.get(colon.saturating_add(1)..).unwrap_or_default())?;
+    let start = path_start(chars, colon);
+    let path: String = chars.get(start..colon).unwrap_or_default().iter().collect();
+    is_path_like(&path).then_some((path, lo, hi, used))
+}
+
+fn scan(mechanism: &str) -> Scan {
+    let chars: Vec<char> = mechanism.chars().collect();
+    let mut scan = Scan::default();
+    let mut parens: Vec<Option<String>> = Vec::new();
+    let mut last_path: Option<(String, usize)> = None;
+    let mut k = 0;
+    while let Some(c) = chars.get(k).copied() {
+        if c == '(' {
+            let call = opens_call(&chars, k);
+            parens.push(None);
+            if !call {
+                let mut next = k.saturating_add(1);
+                skip_spaces(&chars, &mut next);
+                if line_ref_at(&chars, &mut next) {
+                    k = parse_bare_list(&chars, next, None, &mut scan);
+                    continue;
+                }
+            }
+            k = k.saturating_add(1);
+            continue;
+        }
+        if c == ')' {
+            parens.pop();
+            k = k.saturating_add(1);
+            continue;
+        }
+        if c == ':' {
+            if let Some((path, lo, hi, used)) = path_cite_at(&chars, k) {
+                if let Some(top) = parens.last_mut() {
+                    *top = Some(path.clone());
+                }
+                scan.paths.push(PathCite {
+                    path: path.clone(),
+                    lo,
+                    hi,
+                });
+                k = k.saturating_add(1).saturating_add(used);
+                last_path = Some((path, k));
+                continue;
+            }
+            if path_start(&chars, k) == k {
+                let next = k.saturating_add(1);
+                if digit_at(&chars, next) {
+                    k = parse_bare_list(&chars, next, None, &mut scan);
+                    continue;
+                }
+            }
+            k = k.saturating_add(1);
+            continue;
+        }
+        if c == ',' {
+            let inherited: Option<String> = if parens.is_empty() {
+                last_path
+                    .as_ref()
+                    .filter(|(_, end)| *end == k)
+                    .map(|(path, _)| path.clone())
+            } else {
+                parens.last().and_then(Option::clone)
+            };
+            if !parens.is_empty() || inherited.is_some() {
+                let mut next = k.saturating_add(1);
+                skip_spaces(&chars, &mut next);
+                if line_ref_at(&chars, &mut next) {
+                    k = parse_bare_list(&chars, next, inherited.as_deref(), &mut scan);
+                    continue;
+                }
+            }
+            k = k.saturating_add(1);
+            continue;
+        }
+        if matches!(c, '~' | '≈') && !word_before(&chars, k) {
+            let mut next = k;
+            if line_ref_at(&chars, &mut next) {
+                k = parse_bare_list(&chars, next, None, &mut scan);
+                continue;
+            }
+        }
+        if let Some(after) = keyword_at(&chars, k) {
+            let mut next = after;
+            skip_spaces(&chars, &mut next);
+            if line_ref_at(&chars, &mut next) {
+                k = parse_bare_list(&chars, next, None, &mut scan);
+                continue;
+            }
+        }
+        k = k.saturating_add(1);
+    }
+    scan
+}
+
+fn push_unique(out: &mut Vec<Cite>, cite: Cite) {
+    if !out.contains(&cite) {
+        out.push(cite);
+    }
+}
+
+fn resolve_path(path: &str, region: &Region) -> Option<String> {
+    if path == region.file || path.contains('/') {
+        return Some(path.to_owned());
+    }
+    region
+        .file
+        .ends_with(&format!("/{path}"))
+        .then(|| region.file.clone())
+}
+
+fn file_cites(file: &str, lo: u32, hi: Option<u32>, out: &mut Vec<Cite>) {
+    push_unique(
+        out,
+        Cite {
+            file: file.to_owned(),
+            line: lo,
+        },
+    );
+    if let Some(hi) = hi {
+        push_unique(
+            out,
+            Cite {
+                file: file.to_owned(),
+                line: hi,
+            },
+        );
+    }
 }
 
 #[must_use]
 pub fn mine_cites(mechanism: &str) -> Vec<Cite> {
-    mechanism
-        .split_whitespace()
-        .filter_map(|word| mechanism_cite(word, mechanism))
-        .collect()
+    let mut out = Vec::new();
+    for found in scan(mechanism).paths {
+        file_cites(&found.path, found.lo, found.hi, &mut out);
+    }
+    out
 }
 
-fn mechanism_cite(word: &str, _mechanism: &str) -> Option<Cite> {
-    let cleaned = word
-        .trim_matches(|c: char| {
-            !c.is_alphanumeric() && c != ':' && c != '/' && c != '.' && c != '_'
-        })
-        .trim_matches('`');
-    let (file, line) = cleaned.rsplit_once(':')?;
-    let line = line.parse::<u32>().ok()?;
-    let path_like = file.contains('.') || file.contains('/');
-    (!file.is_empty() && path_like).then(|| Cite {
-        file: file.to_owned(),
-        line,
-    })
+#[must_use]
+pub fn mine_region_cites(mechanism: &str, region: &Region) -> Vec<Cite> {
+    let scanned = scan(mechanism);
+    let mut out = Vec::new();
+    for found in scanned.paths {
+        if let Some(file) = resolve_path(&found.path, region) {
+            file_cites(&file, found.lo, found.hi, &mut out);
+        }
+    }
+    for found in scanned.bares {
+        if let Some(hi) = found.hi
+            && (found.lo < region.start || hi > region.end)
+        {
+            continue;
+        }
+        let file = match &found.file {
+            Some(path) => resolve_path(path, region),
+            None => Some(region.file.clone()),
+        };
+        if let Some(file) = file {
+            file_cites(&file, found.lo, found.hi, &mut out);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1277,6 +1594,344 @@ mod validation_tests {
                 DropReason::MechanismCitesNoRegionLine,
             ))
         );
+    }
+
+    const DIFF_SPAN: &str = "--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,4 +1,7 @@\n ctx\n+new one\n+new two\n+new three\n ctx\n ctx\n ctx\n";
+
+    fn setup_span() -> (DiffIndex, Region, AspectRegistry) {
+        let index = DiffIndex::parse(DIFF_SPAN).unwrap_or_default();
+        let region = Region {
+            file: "src/a.rs".to_owned(),
+            start: 1,
+            end: 7,
+            kind: RegionKind::File,
+        };
+        (index, region, AspectRegistry::new())
+    }
+
+    fn cite(file: &str, line: u32) -> Cite {
+        Cite {
+            file: file.to_owned(),
+            line,
+        }
+    }
+
+    fn anchored(
+        mechanism: &str,
+        index: &DiffIndex,
+        region: &Region,
+        served: &ServedReads,
+    ) -> Result<(), FindingFailure> {
+        let snapshots = no_head_lines();
+        let authority = CiteAuthority {
+            index,
+            snapshots: &snapshots,
+            served,
+        };
+        let aspects = AspectRegistry::new();
+        let finding = with(draft(), |d| {
+            d.mechanism = mechanism.to_owned();
+            d.evidence = vec![cite("src/a.rs", 2)];
+        });
+        validate_finding(&finding, region, &authority, &aspects)
+    }
+
+    #[test]
+    fn every_prose_cite_form_anchors_a_finding_to_the_region() {
+        let (index, region, _) = setup_span();
+        assert_eq!(
+            index.added_lines("src/a.rs"),
+            vec![2, 3, 4],
+            "the fixture adds exactly lines 2-4"
+        );
+        for mechanism in [
+            "src/a.rs:3-4 swaps the order",
+            "a.rs:3-4 swaps the order",
+            "the read at a.rs:3 precedes the write",
+            "the write (a.rs:3). lands first",
+            "a.rs:3–4 swaps the order",
+            "the read (3) precedes the write",
+            "run()'s doc (2-4) promises ordering",
+            "the write at line 3 lands first",
+            "the write at Line 3 lands first",
+            "lines 3-4 swap the order",
+            "at 3 the write lands first",
+            "the reads (3, 4) race",
+            "the reads (2, 4-5) race",
+            "the reads (a.rs:3, 4) race",
+            "the reads (a.rs:3-4, 2) race",
+            "lines 3 and 4 race",
+            "the reads (~3-4) race",
+            "about ~3 the write lands",
+            "line ~3 is the bug",
+            "the flush (L3) awaits the guard",
+            "the flush at L3 awaits the guard",
+            "the flush (l4) awaits the guard",
+            "(≈3) races",
+            "the reads ( 3 ) race",
+            "src/a.rs:3 precedes the write",
+            "a.rs:6-9 span the hunks",
+            "a.rs:3 and a.rs:3 repeat",
+            "the diff adds a blank doc line at :3",
+            "src/other.rs:9 is context; a.rs:4 is the bug",
+        ] {
+            assert_eq!(
+                anchored(mechanism, &index, &region, &SERVED),
+                Ok(()),
+                "this prose anchors to the region: {mechanism:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn prose_without_a_region_line_still_fails_the_gate() {
+        let (index, region, _) = setup_span();
+        for mechanism in [
+            "the code is generally racy",
+            "src/other.rs:3 shows the bug",
+            "3 retries over 2 judges after 80 chars",
+            "shipped (2019-2024) and still wrong",
+            "renders at 80x24 where the composer breaks",
+            "with_capacity(3) is too small",
+            "（3） is a full-width cite",
+            "foo:12 is a ratio",
+            "a.rs:5-3 is inverted",
+            "deadline 3 is too tight",
+            "#7 and PR #12 are the issues",
+            "ratio 2:3 is kept",
+            "time 12:30 is pinned",
+            "xL3 is a label",
+            "L3 flush=None and the guard is Some",
+            "L1 cache and L2 norm are unchanged",
+            "the pause is ~20ms",
+            "at large the buffer grows",
+            "the reads (6-9) race",
+        ] {
+            assert_eq!(
+                anchored(mechanism, &index, &region, &SERVED),
+                Err(FindingFailure::Weaken(
+                    DropReason::MechanismCitesNoRegionLine
+                )),
+                "this prose anchors nothing: {mechanism:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cite_inside_the_span_but_outside_the_materials_does_not_anchor() {
+        let (index, _, aspects) = setup_span();
+        let region = Region {
+            file: "README.md".to_owned(),
+            start: 1,
+            end: u32::MAX,
+            kind: RegionKind::Repo,
+        };
+        let snapshots = no_head_lines();
+        let authority = CiteAuthority {
+            index: &index,
+            snapshots: &snapshots,
+            served: &SERVED,
+        };
+        let finding = with(draft(), |d| {
+            d.mechanism = "README.md:5 is the bug".to_owned();
+        });
+        assert_eq!(
+            validate_finding(&finding, &region, &authority, &aspects),
+            Err(FindingFailure::Weaken(
+                DropReason::MechanismCitesNoRegionLine
+            ))
+        );
+    }
+
+    #[test]
+    fn a_served_window_admits_a_mechanism_cite_outside_the_span() {
+        let (index, region, _) = setup_span();
+        let served: ServedReads = BTreeMap::from([("src/a.rs".to_owned(), vec![(10, 20)])]);
+        assert_eq!(
+            anchored("a.rs:12 is the bug", &index, &region, &served),
+            Ok(())
+        );
+        assert_eq!(
+            anchored("a.rs:21 is the bug", &index, &region, &served),
+            Err(FindingFailure::Weaken(
+                DropReason::MechanismCitesNoRegionLine
+            ))
+        );
+    }
+
+    #[test]
+    fn the_mechanism_gate_runs_after_the_title_and_evidence_gates() {
+        let (index, region, aspects) = setup();
+        let snapshots = no_head_lines();
+        let authority = CiteAuthority {
+            index: &index,
+            snapshots: &snapshots,
+            served: &SERVED,
+        };
+        let long = with(draft(), |d| {
+            d.title = "x".repeat(MAX_TITLE_CHARS + 1);
+            d.mechanism = "the code is generally racy".to_owned();
+        });
+        assert_eq!(
+            validate_finding(&long, &region, &authority, &aspects),
+            Err(FindingFailure::Drop(DropReason::MalformedTitle))
+        );
+        let bare = with(draft(), |d| {
+            d.evidence = Vec::new();
+            d.mechanism = "the code is generally racy".to_owned();
+        });
+        assert_eq!(
+            validate_finding(&bare, &region, &authority, &aspects),
+            Err(FindingFailure::Weaken(DropReason::CiteOutsideMaterials))
+        );
+    }
+
+    #[test]
+    fn mine_cites_expands_ranges_keeps_paths_verbatim_and_skips_garbage() {
+        assert_eq!(
+            mine_cites("a.rs:3-4 and src/b.rs:7 and b.rs:9-9"),
+            vec![
+                cite("a.rs", 3),
+                cite("a.rs", 4),
+                cite("src/b.rs", 7),
+                cite("b.rs", 9)
+            ]
+        );
+        assert_eq!(
+            mine_cites("see a.rs:3, b.rs:4"),
+            vec![cite("a.rs", 3), cite("b.rs", 4)]
+        );
+        assert_eq!(
+            mine_cites("the write (a.rs:3). lands"),
+            vec![cite("a.rs", 3)]
+        );
+        assert_eq!(mine_cites("export.rs:114)."), vec![cite("export.rs", 114)]);
+        assert_eq!(mine_cites("a.rs:5-3 is inverted"), Vec::new());
+        assert_eq!(mine_cites("foo:12 and a.rs:3x"), Vec::new());
+        assert_eq!(
+            mine_cites("a.rs:3 and a.rs:3 repeat"),
+            vec![cite("a.rs", 3)]
+        );
+        assert_eq!(
+            mine_cites("C:\\repo\\src\\guard.rs:12 leaks"),
+            vec![cite("C:\\repo\\src\\guard.rs", 12)]
+        );
+        assert_eq!(
+            mine_cites("about ~3 the write lands and (4) and at 2"),
+            Vec::new(),
+            "bare references are resolved against a region, never mined raw"
+        );
+    }
+
+    #[test]
+    fn mine_region_cites_resolves_only_against_the_region() {
+        let region = Region {
+            file: "src/a.rs".to_owned(),
+            start: 1,
+            end: 7,
+            kind: RegionKind::File,
+        };
+        assert_eq!(
+            mine_region_cites("b.rs:3 and a.rs:4", &region),
+            vec![cite("src/a.rs", 4)]
+        );
+        assert_eq!(
+            mine_region_cites("src/other.rs:9, 10", &region),
+            vec![cite("src/other.rs", 9), cite("src/other.rs", 10)]
+        );
+        assert_eq!(
+            mine_region_cites("lines 3 and 4 race", &region),
+            vec![cite("src/a.rs", 3), cite("src/a.rs", 4)]
+        );
+        assert_eq!(mine_region_cites("(2019-2024)", &region), Vec::new());
+        assert_eq!(
+            mine_region_cites("(6-9)", &region),
+            Vec::new(),
+            "a bare range must lie wholly inside the span"
+        );
+        assert_eq!(
+            mine_region_cites("a.rs:6-9", &region),
+            vec![cite("src/a.rs", 6), cite("src/a.rs", 9)],
+            "a path range keeps both endpoints; admission decides"
+        );
+        let wide = Region {
+            file: "src/a.rs".to_owned(),
+            start: 2600,
+            end: 2700,
+            kind: RegionKind::File,
+        };
+        assert_eq!(
+            mine_region_cites("at lines 2640-2643 fails", &wide),
+            vec![cite("src/a.rs", 2640), cite("src/a.rs", 2643)]
+        );
+        let bare = Region {
+            file: "Cargo.toml".to_owned(),
+            start: 1,
+            end: 20,
+            kind: RegionKind::File,
+        };
+        assert_eq!(
+            mine_region_cites("Cargo.toml:14 and (15)", &bare),
+            vec![cite("Cargo.toml", 14), cite("Cargo.toml", 15)]
+        );
+    }
+
+    #[test]
+    fn parse_line_span_reads_a_whole_line_or_range_and_nothing_else() {
+        assert_eq!(parse_line_span("12"), Some((12, None)));
+        assert_eq!(parse_line_span(" 3-4 "), Some((3, Some(4))));
+        assert_eq!(parse_line_span("6–7"), Some((6, Some(7))));
+        assert_eq!(parse_line_span("5-3"), None);
+        assert_eq!(parse_line_span("x-y"), None);
+        assert_eq!(parse_line_span("3x"), None);
+        assert_eq!(parse_line_span(""), None);
+    }
+
+    #[test]
+    fn full_width_parentheses_and_cyrillic_prose_are_read_but_never_count_as_bare_cites() {
+        let (index, region, _) = setup_span();
+        assert_eq!(
+            anchored("（3） и «строка»", &index, &region, &SERVED),
+            Err(FindingFailure::Weaken(
+                DropReason::MechanismCitesNoRegionLine
+            ))
+        );
+        assert_eq!(
+            anchored("строка a.rs:4 течёт", &index, &region, &SERVED),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn the_scanner_never_panics_on_arbitrary_prose() {
+        let region = Region {
+            file: "src/a.rs".to_owned(),
+            start: 1,
+            end: 7,
+            kind: RegionKind::File,
+        };
+        let alphabet: Vec<char> = "a./:-()3 4x,'\"()\u{2013}line at".chars().collect();
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        for _ in 0..1000 {
+            let len = (seed % 200) as usize;
+            let text: String = (0..len)
+                .map(|_| {
+                    seed = seed
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695_040_888_963_407);
+                    alphabet
+                        .get((seed >> 33) as usize % alphabet.len())
+                        .copied()
+                        .unwrap_or('a')
+                })
+                .collect();
+            for found in mine_cites(&text)
+                .into_iter()
+                .chain(mine_region_cites(&text, &region))
+            {
+                assert!(!found.file.is_empty(), "a cite never has an empty path");
+            }
+        }
     }
 
     #[test]

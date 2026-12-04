@@ -20,6 +20,7 @@ use crate::config::JudgesConfig;
 use crate::contracts::{
     AspectId, CellVerdict, Cite, ClaimType, CoveragePlan, DiffSource, Finding, FindingDraft,
     JudgeReport, Region, RegionId, RegionKind, RegionReport, RegionStats, RoundState, Severity,
+    parse_line_span,
 };
 use crate::diff::DiffIndex;
 use crate::error::{DtError, JudgeId};
@@ -1037,13 +1038,22 @@ fn build_finding(region: RegionId, aspect: &str, wire: FindingWire) -> Result<Fi
             }
             continue;
         };
-        match line.trim().parse::<u32>() {
-            Ok(line) if !file.trim().is_empty() => evidence.push(Cite {
-                file: file.trim().to_owned(),
-                line,
-            }),
+        let file = file.trim();
+        match parse_line_span(line) {
+            Some((lo, hi)) if !file.is_empty() => {
+                evidence.push(Cite {
+                    file: file.to_owned(),
+                    line: lo,
+                });
+                if let Some(hi) = hi.filter(|hi| *hi != lo) {
+                    evidence.push(Cite {
+                        file: file.to_owned(),
+                        line: hi,
+                    });
+                }
+            }
             _ => {
-                if !file.trim().is_empty() {
+                if !file.is_empty() {
                     discarded_cites = discarded_cites.saturating_add(1);
                 }
             }
@@ -2187,6 +2197,76 @@ mod tests {
             finding.discarded_cites, 1,
             "a digit-bearing colon-less string is a failed cite attempt, so the drop lands in the unparseable bucket"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_range_evidence_entry_becomes_both_endpoints_and_is_never_discarded() -> Result<(), String>
+    {
+        let wire = FindingWire {
+            title: "The guard is dropped too early".to_owned(),
+            mechanism: "the lock falls out of scope before the write".to_owned(),
+            claim: "in-diff".to_owned(),
+            severity: "warning".to_owned(),
+            evidence: vec![
+                "src/a.rs:3-4".to_owned(),
+                "src/b.rs:6–7".to_owned(),
+                "src/c.rs:9-9".to_owned(),
+                "plain prose without a colon".to_owned(),
+            ],
+            fix_hint: None,
+        };
+        let finding = build_finding(RegionId(0), "error-paths", wire)?;
+        let lines: Vec<(&str, u32)> = finding
+            .evidence
+            .iter()
+            .map(|cite| (cite.file.as_str(), cite.line))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                ("src/a.rs", 3),
+                ("src/a.rs", 4),
+                ("src/b.rs", 6),
+                ("src/b.rs", 7),
+                ("src/c.rs", 9)
+            ]
+        );
+        assert_eq!(
+            finding.discarded_cites, 0,
+            "a range is a cite, not a failed attempt"
+        );
+
+        let garbage = FindingWire {
+            title: "The guard is dropped too early".to_owned(),
+            mechanism: "the lock falls out of scope before the write".to_owned(),
+            claim: "in-diff".to_owned(),
+            severity: "warning".to_owned(),
+            evidence: vec![
+                "src/a.rs:x-y".to_owned(),
+                "src/a.rs:5-3".to_owned(),
+                "src/a.rs:3 - 4".to_owned(),
+            ],
+            fix_hint: None,
+        };
+        let finding = build_finding(RegionId(0), "error-paths", garbage)?;
+        assert_eq!(finding.evidence, Vec::new());
+        assert_eq!(
+            finding.discarded_cites, 3,
+            "a range that names no line is one failed attempt each; spaces break it"
+        );
+
+        let pathless = FindingWire {
+            title: "The guard is dropped too early".to_owned(),
+            mechanism: "the lock falls out of scope before the write".to_owned(),
+            claim: "in-diff".to_owned(),
+            severity: "warning".to_owned(),
+            evidence: vec![":3-4".to_owned()],
+            fix_hint: None,
+        };
+        let finding = build_finding(RegionId(0), "error-paths", pathless)?;
+        assert_eq!(finding.evidence, Vec::new(), "a cite needs a path");
+        assert_eq!(finding.discarded_cites, 0, "no path, no failed attempt");
         Ok(())
     }
 
