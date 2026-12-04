@@ -884,7 +884,9 @@ fn path_cite_at(
     let (lo, hi, used) = parse_span(chars.get(colon.saturating_add(1)..).unwrap_or_default())?;
     let start = path_start(chars, colon);
     let path: String = chars.get(start..colon).unwrap_or_default().iter().collect();
-    (is_path_like(&path) || Some(path.as_str()) == exact).then_some((path, lo, hi, used))
+    let names_region_file =
+        exact.is_some_and(|exact| path == exact || exact.rsplit('/').next() == Some(path.as_str()));
+    (is_path_like(&path) || names_region_file).then_some((path, lo, hi, used))
 }
 
 fn scan(mechanism: &str, exact: Option<&str>) -> Scan {
@@ -943,7 +945,11 @@ fn scan(mechanism: &str, exact: Option<&str>) -> Scan {
                 Some((_, top)) => top.clone(),
                 None => last_path
                     .as_ref()
-                    .filter(|(_, end)| *end == k)
+                    .filter(|(_, end)| {
+                        let mut cursor = *end;
+                        skip_spaces(&chars, &mut cursor);
+                        cursor == k
+                    })
                     .map(|(path, _)| path.clone()),
             };
             let continues = match innermost {
@@ -1883,6 +1889,16 @@ mod validation_tests {
             "a continuation range with an explicit file is not bound to the region span"
         );
         assert_eq!(
+            mine_region_cites("a.rs:2 , 3 race", &region),
+            vec![cite("src/a.rs", 2), cite("src/a.rs", 3)],
+            "spaces before the comma keep the file context for the continuation"
+        );
+        assert_eq!(
+            mine_region_cites("a.rs:2 x, 3 race", &region),
+            vec![cite("src/a.rs", 2)],
+            "a word between the cite and the comma breaks the continuation"
+        );
+        assert_eq!(
             mine_region_cites("(src/other.rs:9, 10-12)", &region),
             vec![
                 cite("src/other.rs", 9),
@@ -1923,15 +1939,15 @@ mod validation_tests {
     }
 
     #[test]
-    fn a_region_file_without_punctuation_is_recognized_only_by_its_exact_name() {
+    fn a_region_file_without_punctuation_is_recognized_by_its_exact_name_or_basename() {
         let (index, _, _) = setup_span();
         let makefile = Region {
-            file: "Makefile".to_owned(),
+            file: "build/Makefile".to_owned(),
             start: 1,
             end: 7,
             kind: RegionKind::File,
         };
-        let served: ServedReads = BTreeMap::from([("Makefile".to_owned(), vec![(10, 20)])]);
+        let served: ServedReads = BTreeMap::from([("build/Makefile".to_owned(), vec![(10, 20)])]);
         assert_eq!(
             anchored("Makefile:12 runs cargo", &index, &makefile, &served),
             Ok(())
@@ -1944,7 +1960,8 @@ mod validation_tests {
         );
         assert_eq!(
             mine_region_cites("Makefile:12 runs cargo", &makefile),
-            vec![cite("Makefile", 12)]
+            vec![cite("build/Makefile", 12)],
+            "the basename resolves to the region file's full path"
         );
         assert_eq!(
             mine_cites("Makefile:12 runs cargo"),
@@ -1961,6 +1978,11 @@ mod validation_tests {
             mine_region_cites("Makefile:220 and foo:12", &source),
             Vec::new(),
             "an exact name never resolves for a different region"
+        );
+        assert_eq!(
+            mine_region_cites("build/Makefile:12", &makefile),
+            vec![cite("build/Makefile", 12)],
+            "the full path still resolves"
         );
     }
 

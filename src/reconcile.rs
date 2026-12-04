@@ -932,6 +932,76 @@ mod tests {
     }
 
     #[test]
+    fn a_span_whose_interior_carries_the_added_line_keeps_the_in_diff_claim()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let span: Vec<Cite> = (2..=5)
+            .map(|line| Cite {
+                file: "src/a.rs".to_owned(),
+                line,
+            })
+            .collect();
+        let mut expanded = aspected(
+            "Lock is dropped too early",
+            2,
+            Severity::Warning,
+            "error-paths",
+            ClaimType::InDiff,
+        );
+        expanded.evidence = span;
+        expanded.mechanism = "a.rs:3 swaps the guard for the 2-5 block".to_owned();
+        let reports = [report("zai:glm-5.3", vec![defect(&Finding::new(expanded))])];
+        let verdict = drive(
+            &reports,
+            &["zai:glm-5.3"],
+            &state(),
+            &OracleResults::default(),
+            &[],
+        )?;
+        assert!(verdict.weak.is_empty(), "{:?}", verdict.weak);
+        assert_eq!(
+            verdict.solo.first().map(|entry| entry.finding.claim),
+            Some(ClaimType::InDiff),
+            "an added line inside the cited span keeps the claim"
+        );
+
+        let mut endpoints = aspected(
+            "Lock is dropped too early",
+            2,
+            Severity::Warning,
+            "error-paths",
+            ClaimType::InDiff,
+        );
+        endpoints.evidence = vec![
+            Cite {
+                file: "src/a.rs".to_owned(),
+                line: 2,
+            },
+            Cite {
+                file: "src/a.rs".to_owned(),
+                line: 5,
+            },
+        ];
+        endpoints.mechanism = "a.rs:3 swaps the guard for the 2-5 block".to_owned();
+        let reports = [report(
+            "zai:glm-5.3",
+            vec![defect(&Finding::new(endpoints))],
+        )];
+        let verdict = drive(
+            &reports,
+            &["zai:glm-5.3"],
+            &state(),
+            &OracleResults::default(),
+            &[],
+        )?;
+        assert_eq!(
+            verdict.solo.first().map(|entry| entry.finding.claim),
+            Some(ClaimType::AdjacentPreexisting),
+            "endpoints alone would mislabel the span: this is why build_finding expands it"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn two_profiles_anchoring_the_same_line_with_range_prose_confirm_and_block()
     -> Result<(), Box<dyn std::error::Error>> {
         let mut first = aspected(

@@ -168,7 +168,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   reads `path:N`, `path:N-M`/`N–M`, continuation lists (`path:N, M`),
   parenthesised, `line`/`lines`/`at` bare references with an optional
   `~`/`L` prefix, and `:N`, resolving a bare filename only against the
-  region file (its exact name qualifies even without an extension); a
+  region file (its exact name or basename qualifies even without an
+  extension, so `Makefile:12` cites a region `build/Makefile`); a
   bare range with no file context must lie wholly inside the region
   span, a digit run that runs into a word (`80x24`) is not a cite, an
   upper endpoint that overflows a line number rejects the range,
@@ -177,9 +178,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   names no line is still weakened. Repair mines the same resolved
   cites, grounds them on the same authority as the gate and keeps a
   literal path the diff indexes; `evidence[]` accepts `path:N-M` as
-  both endpoints instead of counting it discarded, appended after the
-  single-line cites so a supporting range listed first never changes
-  which findings group as the same issue. Replaying the recorded dch
+  one cite per line (endpoints only past 64 lines) instead of counting
+  it discarded, appended after the single-line cites so a supporting
+  range listed first never changes which findings group as the same
+  issue and an added line anywhere inside the span keeps the InDiff
+  claim. Replaying the recorded dch
   runs anchors 386 of the 428 previously demoted mechanisms — the two
   the review pass removed were anchoring on colour tuples. Pinned by
   `every_prose_cite_form_anchors_a_finding_to_the_region`,

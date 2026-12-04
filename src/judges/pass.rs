@@ -1021,6 +1021,11 @@ fn map_wire(
     })
 }
 
+// A cited range `N-M` becomes one cite per line so the claim relabel can
+// see an added line anywhere inside the span; a range longer than this
+// is a region, not lines, and keeps its endpoints.
+pub const SPAN_LINES_CAP: u32 = 64;
+
 fn build_finding(region: RegionId, aspect: &str, wire: FindingWire) -> Result<Finding, String> {
     let claim = match wire.claim.as_str() {
         "in-diff" => ClaimType::InDiff,
@@ -1042,11 +1047,19 @@ fn build_finding(region: RegionId, aspect: &str, wire: FindingWire) -> Result<Fi
         let file = file.trim();
         match parse_line_span(line) {
             Some((lo, Some(hi))) if !file.is_empty() => {
-                ranges.push(Cite {
-                    file: file.to_owned(),
-                    line: lo,
-                });
-                if hi != lo {
+                let lines = hi.saturating_sub(lo).saturating_add(1);
+                if lines <= SPAN_LINES_CAP {
+                    for line in lo..=hi {
+                        ranges.push(Cite {
+                            file: file.to_owned(),
+                            line,
+                        });
+                    }
+                } else {
+                    ranges.push(Cite {
+                        file: file.to_owned(),
+                        line: lo,
+                    });
                     ranges.push(Cite {
                         file: file.to_owned(),
                         line: hi,
@@ -1065,6 +1078,13 @@ fn build_finding(region: RegionId, aspect: &str, wire: FindingWire) -> Result<Fi
         }
     }
     evidence.extend(ranges);
+    let mut unique: Vec<Cite> = Vec::new();
+    for cite in evidence {
+        if !unique.contains(&cite) {
+            unique.push(cite);
+        }
+    }
+    evidence = unique;
     let mut finding = Finding::new(FindingDraft {
         region,
         aspect: AspectId(aspect.to_owned()),
@@ -2301,15 +2321,66 @@ mod tests {
             vec![
                 ("src/a.rs", 3),
                 ("src/other.rs", 9),
+                ("src/other.rs", 10),
+                ("src/other.rs", 11),
                 ("src/other.rs", 12),
                 ("src/b.rs", 6)
             ],
-            "single-line cites keep the judge's order; range endpoints follow"
+            "single-line cites keep the judge's order; range lines follow"
         );
         assert_eq!(
             finding.evidence.first().map(|cite| cite.line),
             Some(3),
             "the first entry stays the location same_identity groups by"
+        );
+        assert_eq!(finding.discarded_cites, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_cited_range_becomes_one_cite_per_line_up_to_the_cap() -> Result<(), String> {
+        let wire = FindingWire {
+            title: "The guard is dropped too early".to_owned(),
+            mechanism: "the lock falls out of scope before the write".to_owned(),
+            claim: "in-diff".to_owned(),
+            severity: "warning".to_owned(),
+            evidence: vec![
+                "src/a.rs:2-5".to_owned(),
+                "src/b.rs:1-64".to_owned(),
+                "src/c.rs:1-65".to_owned(),
+                "src/d.rs:3-9".to_owned(),
+                "src/d.rs:5".to_owned(),
+            ],
+            fix_hint: None,
+        };
+        let finding = build_finding(RegionId(0), "error-paths", wire)?;
+        let of = |file: &str| -> Vec<u32> {
+            finding
+                .evidence
+                .iter()
+                .filter(|cite| cite.file == file)
+                .map(|cite| cite.line)
+                .collect()
+        };
+        assert_eq!(
+            of("src/a.rs"),
+            vec![2, 3, 4, 5],
+            "a short range is every line"
+        );
+        assert_eq!(
+            of("src/b.rs").len(),
+            64,
+            "a range at the cap still expands to every line"
+        );
+        assert_eq!(
+            of("src/c.rs"),
+            vec![1, 65],
+            "a range past the cap keeps its endpoints"
+        );
+        assert_eq!(
+            of("src/d.rs"),
+            vec![5, 3, 4, 6, 7, 8, 9],
+            "a single-line cite inside an expanded range is listed once, ahead of the range lines"
         );
         assert_eq!(finding.discarded_cites, 0);
         Ok(())
