@@ -1,6 +1,7 @@
 //! The judge panel: every region judged per aspect, findings confirmed by quorum.
 
 pub mod flow;
+pub mod outline;
 pub mod pass;
 pub mod prompt;
 pub mod provider;

@@ -53,6 +53,7 @@ pub struct SweepJob {
     pub provider_lanes: Arc<Lanes>,
     pub untracked: Arc<Vec<String>>,
     pub served: Arc<std::sync::Mutex<crate::contracts::ServedReads>>,
+    pub outline_gaps: Arc<tools::OutlineGaps>,
 }
 
 pub async fn run_judge(job: SweepJob) -> Result<JudgeReport, DtError> {
@@ -84,6 +85,7 @@ pub async fn run_judge_with<C: ApiClient + 'static>(
         provider_lanes,
         untracked,
         served,
+        outline_gaps,
     } = job;
     let DiffSource::Unified(diff_text) = gateway.diff();
     DiffIndex::parse(&diff_text).map_err(|cause| absent(&spec, cause))?;
@@ -117,6 +119,7 @@ pub async fn run_judge_with<C: ApiClient + 'static>(
                 provider_lanes: Arc::clone(&provider_lanes),
                 untracked: Arc::clone(&untracked),
                 served: Arc::clone(&served),
+                outline_gaps: Arc::clone(&outline_gaps),
             },
             Arc::clone(&client),
             RegionId(idx),
@@ -205,6 +208,7 @@ struct RegionJob {
     provider_lanes: Arc<Lanes>,
     untracked: Arc<Vec<String>>,
     served: Arc<std::sync::Mutex<crate::contracts::ServedReads>>,
+    outline_gaps: Arc<tools::OutlineGaps>,
 }
 
 #[derive(Default)]
@@ -822,6 +826,7 @@ async fn attempt_region<C: ApiClient>(
         spec.max_tool_calls_per_region,
         cfg.search_tool,
         &job.served,
+        &job.outline_gaps,
     );
     let session = session_for(system, job.cfg.model_settings(&spec.profile).context_window);
     let turns_allowed = spec.max_tool_calls_per_region.saturating_add(2);
@@ -1130,6 +1135,10 @@ mod tests {
     fn test_served() -> Arc<std::sync::Mutex<crate::contracts::ServedReads>> {
         Arc::new(std::sync::Mutex::new(crate::contracts::ServedReads::new()))
     }
+
+    fn test_gaps() -> Arc<tools::OutlineGaps> {
+        Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()))
+    }
     use crate::contracts::{DiffSource, FileSnapshot, PinnedRange, RegionKind, SearchHit};
     use loopctl::testing::{MockApiClient, MockResponse};
 
@@ -1270,6 +1279,7 @@ mod tests {
                 provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
                 untracked: Arc::new(Vec::new()),
                 served: test_served(),
+                outline_gaps: test_gaps(),
             },
             Arc::new(client),
         )
@@ -1749,6 +1759,7 @@ mod tests {
             provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
             untracked: Arc::new(Vec::new()),
             served: test_served(),
+            outline_gaps: test_gaps(),
         };
         let (idx, outcome, stats) = judge_region(
             job,
@@ -1803,6 +1814,7 @@ mod tests {
             provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
             untracked: Arc::new(Vec::new()),
             served: test_served(),
+            outline_gaps: test_gaps(),
         };
         let stall = "Compaction made no progress at 148899 tokens: the configured compactor cannot shrink this conversation further".to_owned();
         let (idx, outcome, stats) = judge_region(
@@ -1858,6 +1870,7 @@ mod tests {
             provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
             untracked: Arc::new(Vec::new()),
             served: test_served(),
+            outline_gaps: test_gaps(),
         };
         let stall = "Compaction made no progress at 148899 tokens: the configured compactor cannot shrink this conversation further".to_owned();
         let (idx, outcome, stats) = judge_region(
@@ -1913,6 +1926,7 @@ mod tests {
             provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
             untracked: Arc::new(Vec::new()),
             served: test_served(),
+            outline_gaps: test_gaps(),
         };
         let (idx, outcome, stats) = judge_region(
             job,
@@ -1965,6 +1979,7 @@ mod tests {
             provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
             untracked: Arc::new(Vec::new()),
             served: test_served(),
+            outline_gaps: test_gaps(),
         };
         let (idx, outcome, stats) = judge_region(
             job,
@@ -2021,6 +2036,7 @@ mod tests {
             provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
             untracked: Arc::new(Vec::new()),
             served: test_served(),
+            outline_gaps: test_gaps(),
         };
         let (idx, outcome, stats) = judge_region(
             job,
@@ -2078,6 +2094,7 @@ mod tests {
                 provider_lanes: lanes_pool,
                 untracked: Arc::new(Vec::new()),
                 served: test_served(),
+                outline_gaps: test_gaps(),
             },
             Arc::new(client),
         )
@@ -2439,6 +2456,7 @@ mod tests {
                 provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
                 untracked: Arc::new(Vec::new()),
                 served: test_served(),
+                outline_gaps: test_gaps(),
             },
             Arc::new(client),
         )
@@ -2531,6 +2549,7 @@ mod tests {
                 provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
                 untracked: Arc::new(Vec::new()),
                 served: test_served(),
+                outline_gaps: test_gaps(),
             },
             Arc::new(client),
         )

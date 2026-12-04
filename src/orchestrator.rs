@@ -111,6 +111,7 @@ pub async fn run_review(
     ));
     let untracked = Arc::new(untracked_or_default(&inputs.gateway));
     let served = served_reads();
+    let gaps = outline_gaps();
     let mut panel: JoinSet<Result<JudgeReport, DtError>> = JoinSet::new();
     for spec in inputs.judges.clone() {
         if Instant::now() >= deadline {
@@ -134,6 +135,7 @@ pub async fn run_review(
             provider_lanes: Arc::clone(&provider_lanes),
             untracked: Arc::clone(&untracked),
             served: Arc::clone(&served),
+            outline_gaps: Arc::clone(&gaps),
         }));
     }
     let mut reports = collect_panel(panel).await;
@@ -142,10 +144,13 @@ pub async fn run_review(
         &inputs,
         &stage,
         deadline,
-        Arc::clone(&cooldown),
-        Arc::clone(&provider_lanes),
-        Arc::clone(&untracked),
-        Arc::clone(&served),
+        PanelShared {
+            cooldown: Arc::clone(&cooldown),
+            provider_lanes: Arc::clone(&provider_lanes),
+            untracked: Arc::clone(&untracked),
+            served: Arc::clone(&served),
+            outline_gaps: Arc::clone(&gaps),
+        },
     ) {
         match pass::run_judge(job).await {
             Ok(report) => reports.push(report),
@@ -165,6 +170,7 @@ pub async fn run_review(
         &served
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
+        &gaps,
     )
 }
 
@@ -189,6 +195,7 @@ pub async fn run_review_with<C: ApiClient + 'static>(
     ));
     let untracked = Arc::new(untracked_or_default(&inputs.gateway));
     let served = served_reads();
+    let gaps = outline_gaps();
     let mut panel: JoinSet<Result<JudgeReport, DtError>> = JoinSet::new();
     for spec in inputs.judges.clone() {
         if Instant::now() >= deadline {
@@ -213,6 +220,7 @@ pub async fn run_review_with<C: ApiClient + 'static>(
                 provider_lanes: Arc::clone(&provider_lanes),
                 untracked: Arc::clone(&untracked),
                 served: Arc::clone(&served),
+                outline_gaps: Arc::clone(&gaps),
             },
             Arc::clone(&client),
         ));
@@ -223,10 +231,13 @@ pub async fn run_review_with<C: ApiClient + 'static>(
         &inputs,
         &stage,
         deadline,
-        Arc::clone(&cooldown),
-        Arc::clone(&provider_lanes),
-        Arc::clone(&untracked),
-        Arc::clone(&served),
+        PanelShared {
+            cooldown: Arc::clone(&cooldown),
+            provider_lanes: Arc::clone(&provider_lanes),
+            untracked: Arc::clone(&untracked),
+            served: Arc::clone(&served),
+            outline_gaps: Arc::clone(&gaps),
+        },
     ) {
         match pass::run_judge_with(job, Arc::clone(&client)).await {
             Ok(report) => reports.push(report),
@@ -246,11 +257,26 @@ pub async fn run_review_with<C: ApiClient + 'static>(
         &served
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
+        &gaps,
     )
 }
 
 fn served_reads() -> Arc<std::sync::Mutex<crate::contracts::ServedReads>> {
     Arc::new(std::sync::Mutex::new(crate::contracts::ServedReads::new()))
+}
+
+fn outline_gaps() -> Arc<crate::judges::tools::OutlineGaps> {
+    Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()))
+}
+
+fn merge_outline_gaps(verdict: &mut RoundVerdict, gaps: &Arc<crate::judges::tools::OutlineGaps>) {
+    verdict.tools_unavailable.extend(std::mem::take(
+        &mut *gaps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    ));
+    verdict.tools_unavailable.sort();
+    verdict.tools_unavailable.dedup();
 }
 
 fn untracked_or_default(gateway: &Arc<dyn PrGateway>) -> Vec<String> {
@@ -267,16 +293,28 @@ fn untracked_or_default(gateway: &Arc<dyn PrGateway>) -> Vec<String> {
     }
 }
 
+struct PanelShared {
+    cooldown: Arc<CooldownGate>,
+    provider_lanes: Arc<Lanes>,
+    untracked: Arc<Vec<String>>,
+    served: Arc<std::sync::Mutex<crate::contracts::ServedReads>>,
+    outline_gaps: Arc<crate::judges::tools::OutlineGaps>,
+}
+
 fn escalation_job(
     reports: &[JudgeReport],
     inputs: &RunInputs,
     stage: &Stage0,
     deadline: Instant,
-    cooldown: Arc<CooldownGate>,
-    provider_lanes: Arc<Lanes>,
-    untracked: Arc<Vec<String>>,
-    served: Arc<std::sync::Mutex<crate::contracts::ServedReads>>,
+    shared: PanelShared,
 ) -> Option<pass::SweepJob> {
+    let PanelShared {
+        cooldown,
+        provider_lanes,
+        untracked,
+        served,
+        outline_gaps,
+    } = shared;
     let profile = inputs.config.judges.escalate_profile.clone()?;
     if Instant::now() >= deadline {
         tracing::warn!(
@@ -336,6 +374,7 @@ fn escalation_job(
         provider_lanes,
         untracked,
         served,
+        outline_gaps,
     })
 }
 
@@ -562,6 +601,7 @@ fn conclude(
     executor: &dyn Executor,
     deadline: Instant,
     served: &crate::contracts::ServedReads,
+    gaps: &Arc<crate::judges::tools::OutlineGaps>,
 ) -> Result<((RoundVerdict, RunOutcome), Option<RoundState>), DtError> {
     let RunInputs {
         gateway,
@@ -656,6 +696,7 @@ fn conclude(
         &panel,
         &tools,
     );
+    merge_outline_gaps(&mut verdict, gaps);
     execute_cheap_claims(
         &mut verdict,
         &repo_root,
@@ -1667,6 +1708,39 @@ mod tests {
             verdict.tools_unavailable
         );
         Ok(())
+    }
+
+    #[test]
+    fn outline_gaps_join_the_verdict_sorted_and_deduped_once() {
+        let mut verdict = round_verdict(Vec::new(), 0);
+        verdict.tools_unavailable = vec!["zeta".to_owned(), "alpha".to_owned()];
+        let gaps = outline_gaps();
+        gaps.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(
+                [
+                    "outline: no recipe for .py",
+                    "alpha",
+                    "outline: no recipe for .toml",
+                ]
+                .map(str::to_owned),
+            );
+        merge_outline_gaps(&mut verdict, &gaps);
+        assert_eq!(
+            verdict.tools_unavailable,
+            vec![
+                "alpha",
+                "outline: no recipe for .py",
+                "outline: no recipe for .toml",
+                "zeta"
+            ]
+        );
+        assert!(
+            gaps.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty(),
+            "the recorder is drained so a later pass never repeats a gap"
+        );
     }
 
     struct LaneCounter {

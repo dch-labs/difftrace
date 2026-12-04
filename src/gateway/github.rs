@@ -373,6 +373,12 @@ impl PrGateway for GitHubGateway {
     fn search_at_head(&self, pattern: &str, cap: usize) -> Result<Vec<SearchHit>, DtError> {
         self.reads.search_at_head(pattern, cap)
     }
+    fn read_file_at_base(&self, path: &str) -> Result<FileSnapshot, DtError> {
+        self.reads.read_file_at_base(path)
+    }
+    fn search_at_base(&self, pattern: &str, cap: usize) -> Result<Vec<SearchHit>, DtError> {
+        self.reads.search_at_base(pattern, cap)
+    }
     fn untracked_files(&self) -> Result<Vec<String>, DtError> {
         self.reads.untracked_files()
     }

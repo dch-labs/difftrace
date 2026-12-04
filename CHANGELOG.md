@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Judge evidence tools: outline + base-SHA archaeology** — three
+  tools beside the read and search at head, closing the evidence gap
+  the 2026-11-01 CodeRabbit comparison exposed: `outline_at_head`
+  (kind, name and line span per symbol — Rust behind a per-language
+  recipe seam, a hand-rolled scanner so the crate keeps its dependency
+  floor; a language without a recipe answers unavailable and is
+  recorded in the report's `tools_unavailable`), `read_file_at_base`
+  and `search_at_base` (the pinned range's base, never a mutable
+  remote), so head against base separates text the branch introduced
+  from pre-existing debt. All three share the per-region call cap and
+  the repeat-call notice; a base read never records a served window
+  (base line numbers are not head lines); a head-only review (base ==
+  head) answers "no base is pinned" without reading. The judge prompt's
+  first item now tells judges to probe occurrence and recency before
+  judging a pattern. Pinned by
+  `the_outline_tool_lists_symbols_with_kinds_and_spans`,
+  `a_language_without_a_recipe_answers_unavailable_without_failing_the_round`,
+  `a_base_read_returns_the_pinned_base_snapshot_not_head`,
+  `base_and_head_search_separate_new_text_from_preexisting`,
+  `the_evidence_tools_share_the_region_call_cap`,
+  `the_prompt_tells_judges_to_probe_occurrence_and_recency`,
+  `outline_gaps_join_the_verdict_sorted_and_deduped_once`, and the
+  recipe's own suite in `judges/outline.rs`.
+
 - **Parity gate tooling** — `eval-run --parity --v1 <metrics.json>
   --current <metrics.json>` renders `eval/reports/current-vs-v1.md` (the M1–M5
   comparison with the v1 baselines inline) and evaluates the release

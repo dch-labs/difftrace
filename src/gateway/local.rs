@@ -146,23 +146,11 @@ impl PrGateway for LocalGateway {
     }
 
     fn read_file_at_head(&self, path: &str) -> Result<FileSnapshot, DtError> {
-        let at = format!("{}:{path}", self.range.head_sha);
-        let output = hermetic_git(&self.root)
-            .args(["cat-file", "blob", &at])
-            .output()
-            .map_err(|err| DtError::Git(format!("could not run git: {err}")))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-            return Err(DtError::Gateway(format!(
-                "no file {path:?} at {}: {stderr}",
-                self.range.head_sha
-            )));
-        }
-        let content = String::from_utf8_lossy(&output.stdout).into_owned();
-        Ok(FileSnapshot {
-            path: path.to_owned(),
-            content,
-        })
+        self.read_blob(&self.range.head_sha, path)
+    }
+
+    fn read_file_at_base(&self, path: &str) -> Result<FileSnapshot, DtError> {
+        self.read_blob(&self.range.base_sha, path)
     }
 
     fn list_files_at_head(&self) -> Result<Vec<String>, DtError> {
@@ -204,8 +192,37 @@ impl PrGateway for LocalGateway {
     }
 
     fn search_at_head(&self, pattern: &str, cap: usize) -> Result<Vec<SearchHit>, DtError> {
+        self.grep_at(&self.range.head_sha, pattern, cap)
+    }
+
+    fn search_at_base(&self, pattern: &str, cap: usize) -> Result<Vec<SearchHit>, DtError> {
+        self.grep_at(&self.range.base_sha, pattern, cap)
+    }
+}
+
+impl LocalGateway {
+    fn read_blob(&self, sha: &str, path: &str) -> Result<FileSnapshot, DtError> {
+        let at = format!("{sha}:{path}");
         let output = hermetic_git(&self.root)
-            .args(["grep", "-n", "-I", "-e", pattern, &self.range.head_sha])
+            .args(["cat-file", "blob", &at])
+            .output()
+            .map_err(|err| DtError::Git(format!("could not run git: {err}")))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            return Err(DtError::Gateway(format!(
+                "no file {path:?} at {sha}: {stderr}"
+            )));
+        }
+        let content = String::from_utf8_lossy(&output.stdout).into_owned();
+        Ok(FileSnapshot {
+            path: path.to_owned(),
+            content,
+        })
+    }
+
+    fn grep_at(&self, sha: &str, pattern: &str, cap: usize) -> Result<Vec<SearchHit>, DtError> {
+        let output = hermetic_git(&self.root)
+            .args(["grep", "-n", "-I", "-e", pattern, sha])
             .output()
             .map_err(|err| DtError::Git(format!("could not run git: {err}")))?;
         let status = output.status.code().unwrap_or(2);
@@ -216,7 +233,6 @@ impl PrGateway for LocalGateway {
             )));
         }
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let sha = self.range.head_sha.as_str();
         let mut hits: Vec<SearchHit> = stdout
             .lines()
             .filter_map(|line| parse_hit(line, sha, &self.tracked))
@@ -770,5 +786,136 @@ mod tests {
         );
         let _unused = std::fs::remove_dir_all(&dir);
         Ok(())
+    }
+
+    #[test]
+    fn a_base_read_returns_the_pinned_base_snapshot_not_head() -> Result<(), DtError> {
+        let dir = scratch("base-read")?;
+        commit(&dir, &[("src/a.rs", "fn base() {}\n")], "base")?;
+        run_git(&dir, &["checkout", "-b", "topic"])?;
+        commit(
+            &dir,
+            &[
+                ("src/a.rs", "fn head() {}\n"),
+                ("src/new.rs", "fn added_on_the_branch() {}\n"),
+            ],
+            "topic work",
+        )?;
+        let gateway = LocalGateway::open_at(&dir, "main")?;
+        assert_eq!(
+            gateway.read_file_at_base("src/a.rs")?.content,
+            "fn base() {}\n",
+            "the base read shows what the branch started from"
+        );
+        assert_eq!(
+            gateway.read_file_at_head("src/a.rs")?.content,
+            "fn head() {}\n",
+            "the head read still shows the branch's version"
+        );
+        let missing = gateway.read_file_at_base("src/new.rs");
+        assert!(
+            matches!(missing, Err(DtError::Gateway(ref message)) if message.contains("src/new.rs")),
+            "a file the branch added has no base snapshot: {missing:?}"
+        );
+        let _unused = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn base_and_head_search_separate_new_text_from_preexisting() -> Result<(), DtError> {
+        let dir = scratch("base-search")?;
+        commit(
+            &dir,
+            &[("src/legacy.rs", "// legacy_marker lives here\n")],
+            "base",
+        )?;
+        run_git(&dir, &["checkout", "-b", "topic"])?;
+        commit(
+            &dir,
+            &[
+                ("src/fresh.rs", "// fresh_marker is new\n"),
+                (
+                    "src/gone.rs",
+                    "// legacy_marker in a file the branch deletes\n",
+                ),
+            ],
+            "add then delete",
+        )?;
+        run_git(&dir, &["rm", "-q", "src/gone.rs"])?;
+        run_git(
+            &dir,
+            &[
+                "-c",
+                "user.email=difftrace@example.invalid",
+                "-c",
+                "user.name=difftrace",
+                "commit",
+                "-m",
+                "delete",
+            ],
+        )?;
+        let gateway = LocalGateway::open_at(&dir, "main")?;
+        let base_hits = gateway.search_at_base("legacy_marker", 20)?;
+        let base_files: Vec<&str> = base_hits.iter().map(|hit| hit.file.as_str()).collect();
+        assert_eq!(
+            base_files,
+            vec!["src/legacy.rs"],
+            "base search sees the pre-existing text and skips files head no longer tracks"
+        );
+        assert!(
+            gateway.search_at_base("fresh_marker", 20)?.is_empty(),
+            "text the branch introduced is absent at the base"
+        );
+        let head_files: Vec<String> = gateway
+            .search_at_head("marker", 20)?
+            .into_iter()
+            .map(|hit| hit.file)
+            .collect();
+        assert_eq!(
+            head_files,
+            vec!["src/fresh.rs".to_owned(), "src/legacy.rs".to_owned()],
+            "head search carries both sides of the differential"
+        );
+        let _unused = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn the_default_base_reads_name_the_missing_local_gateway() {
+        struct HeadOnly;
+        impl PrGateway for HeadOnly {
+            fn pinned_range(&self) -> PinnedRange {
+                PinnedRange {
+                    base_sha: "base".to_owned(),
+                    head_sha: "head".to_owned(),
+                }
+            }
+            fn diff(&self) -> DiffSource {
+                DiffSource::Unified(String::new())
+            }
+            fn read_file_at_head(&self, path: &str) -> Result<FileSnapshot, DtError> {
+                Ok(FileSnapshot {
+                    path: path.to_owned(),
+                    content: String::new(),
+                })
+            }
+            fn list_files_at_head(&self) -> Result<Vec<String>, DtError> {
+                Ok(Vec::new())
+            }
+            fn search_at_head(
+                &self,
+                _pattern: &str,
+                _cap: usize,
+            ) -> Result<Vec<SearchHit>, DtError> {
+                Ok(Vec::new())
+            }
+        }
+        let gateway = HeadOnly;
+        assert!(
+            matches!(gateway.read_file_at_base("src/a.rs"), Err(DtError::Gateway(ref m)) if m.contains("local gateway"))
+        );
+        assert!(
+            matches!(gateway.search_at_base("fn x(", 5), Err(DtError::Gateway(ref m)) if m.contains("local gateway"))
+        );
     }
 }

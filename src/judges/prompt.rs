@@ -12,7 +12,10 @@ For each region:
    the callers, callees, and trigger sites that reach it. Judge the
    change along those flows: what each trigger now produces, and what
    the change alters for its callers. A verdict made in isolation from
-   the flows is not a verdict.
+   the flows is not a verdict. Before judging a pattern, probe whether
+   it occurs elsewhere in the tree and whether it is new at head:
+   search_at_head beside search_at_base, and outline_at_head for the
+   structure.
 2. For every aspect: decide — clean, defect, or out-of-scope.
 3. \"Clean\" means you traced the aspect through the region's code and
    found no defect. Write one note per region saying what you traced.
@@ -353,6 +356,27 @@ mod tests {
                 && !prompt.contains("{issues}")
                 && !prompt.contains("{suppressions}"),
             "every placeholder is interpolated"
+        );
+    }
+
+    #[test]
+    fn the_prompt_tells_judges_to_probe_occurrence_and_recency() {
+        let prompt = system(
+            "alpha",
+            "none",
+            "none",
+            "error-paths: find the failure paths",
+        );
+        assert!(
+            prompt.contains("probe whether")
+                && prompt.contains("it occurs elsewhere in the tree")
+                && prompt.contains("it is new at head"),
+            "occurrence and recency are the judge's job: {prompt}"
+        );
+        assert!(
+            prompt.contains("search_at_head beside search_at_base")
+                && prompt.contains("outline_at_head"),
+            "the probe names the evidence tools that answer it: {prompt}"
         );
     }
 

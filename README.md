@@ -19,9 +19,10 @@ with the standing verdict and cross-round state in one difftrace
 comment edited in place; `--actor` authorizes the comment author
 (collaborator write access or better) before anything runs. `state
 show|reset` reads and clears the cross-round state; `eval run` drives
-the parity harness (`make eval-parity`). What remains before 0.12.0:
-the judge evidence tools (outline + base-SHA reads), the measured
-parity report and cutover, and the release cut. The exit-code contract is `0` clean, `1`
+the parity harness (`make eval-parity`). Judges read with
+`read_file_at_head`, `outline_at_head`, `read_file_at_base` and
+`search_at_head`/`search_at_base`. What remains before 0.12.0: the
+measured parity report and cutover, and the release cut. The exit-code contract is `0` clean, `1`
 blocking findings, `2` infrastructure failure, `3` partial round; usage
 errors (unknown flags, bad values) also exit `2`, labeled `usage error`
 on stderr so a typo never reads as a broken environment.

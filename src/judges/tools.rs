@@ -15,8 +15,26 @@ use loopctl::tool::{Tool, ToolContext, ToolError, ToolOutput, ToolRegistry, Tool
 use serde_json::{Value, json};
 
 use crate::gateway::PrGateway;
+use crate::judges::outline;
 
 pub const SEARCH_CAP: usize = 20;
+pub const OUTLINE_CAP: usize = 300;
+
+pub type OutlineGaps = std::sync::Mutex<std::collections::BTreeSet<String>>;
+
+#[must_use]
+pub fn head_only_notice(tool: &str) -> String {
+    format!(
+        "no base is pinned for this review (head-only mode): {tool} has nothing to show \
+         that the head tools do not — the base equals the head"
+    )
+}
+
+fn record_gap(gaps: &OutlineGaps, message: &str) {
+    gaps.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(message.to_owned());
+}
 
 #[must_use]
 pub fn unchanged_notice(ask: u32, target: &str) -> String {
@@ -315,6 +333,315 @@ impl Tool for SearchAtHead {
     }
 }
 
+pub struct PinnedBaseSource {
+    gateway: Arc<dyn PrGateway>,
+}
+
+impl PinnedBaseSource {
+    #[must_use]
+    pub fn new(gateway: Arc<dyn PrGateway>) -> Self {
+        Self { gateway }
+    }
+}
+
+impl ContentSource for PinnedBaseSource {
+    fn read<'a>(
+        &'a self,
+        path: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<SourceContent, ToolError>> + Send + 'a>> {
+        Box::pin(async move {
+            if path.trim().is_empty() {
+                return Err(ToolError::InvalidInput(
+                    "an empty path names no file at the pinned base".to_owned(),
+                ));
+            }
+            let gateway = Arc::clone(&self.gateway);
+            let target = path.to_owned();
+            let snapshot = tokio::task::spawn_blocking(move || gateway.read_file_at_base(&target))
+                .await
+                .map_err(|err| {
+                    ToolError::Execution(format!("the pinned base read task failed to join: {err}"))
+                })?
+                .map_err(|err| ToolError::Execution(err.to_string()))?;
+            Ok(SourceContent::Text(snapshot.content))
+        })
+    }
+}
+
+pub struct ReadFileAtBase {
+    inner: ReadTool<PinnedBaseSource>,
+    budget: Arc<AtomicUsize>,
+    cap: usize,
+    seen: Arc<SeenCalls>,
+    base: String,
+    head_only: bool,
+}
+
+impl ReadFileAtBase {
+    pub fn new(
+        gateway: Arc<dyn PrGateway>,
+        budget: Arc<AtomicUsize>,
+        cap: usize,
+        seen: Arc<SeenCalls>,
+    ) -> Self {
+        let range = gateway.pinned_range();
+        let head_only = range.base_sha == range.head_sha;
+        Self {
+            inner: ReadTool::new(PinnedBaseSource::new(gateway)),
+            budget,
+            cap,
+            seen,
+            base: range.base_sha,
+            head_only,
+        }
+    }
+}
+
+pub struct SearchAtBase {
+    gateway: Arc<dyn PrGateway>,
+    budget: Arc<AtomicUsize>,
+    cap: usize,
+    seen: Arc<SeenCalls>,
+    head_only: bool,
+}
+
+impl SearchAtBase {
+    pub fn new(
+        gateway: Arc<dyn PrGateway>,
+        budget: Arc<AtomicUsize>,
+        cap: usize,
+        seen: Arc<SeenCalls>,
+    ) -> Self {
+        let head_only = {
+            let range = gateway.pinned_range();
+            range.base_sha == range.head_sha
+        };
+        Self {
+            gateway,
+            budget,
+            cap,
+            seen,
+            head_only,
+        }
+    }
+}
+
+pub struct OutlineAtHead {
+    gateway: Arc<dyn PrGateway>,
+    budget: Arc<AtomicUsize>,
+    cap: usize,
+    seen: Arc<SeenCalls>,
+    gaps: Arc<OutlineGaps>,
+}
+
+impl OutlineAtHead {
+    pub fn new(
+        gateway: Arc<dyn PrGateway>,
+        budget: Arc<AtomicUsize>,
+        cap: usize,
+        seen: Arc<SeenCalls>,
+        gaps: Arc<OutlineGaps>,
+    ) -> Self {
+        Self {
+            gateway,
+            budget,
+            cap,
+            seen,
+            gaps,
+        }
+    }
+}
+
+impl Tool for ReadFileAtBase {
+    fn name(&self) -> &'static str {
+        "read_file_at_base"
+    }
+
+    fn description(&self) -> &'static str {
+        "Read a file as it stood at the pinned base commit — what the branch started from — numbered line by line; input {\"path\": \"src/a.rs\", \"offset\": 1, \"limit\": 400}. Base line numbers are not head lines: cite evidence from the head, never from here"
+    }
+
+    fn schema(&self) -> ToolSchema {
+        let inner = self.inner.schema();
+        ToolSchema::new(self.name(), self.description(), inner.input_schema)
+    }
+
+    fn call(
+        &self,
+        input: Value,
+        context: &ToolContext,
+    ) -> Pin<Box<dyn Future<Output = Result<ToolOutput, ToolError>> + Send + '_>> {
+        let Some(path) = input.get("path").and_then(Value::as_str) else {
+            return Box::pin(async move {
+                Ok(ToolOutput::success(
+                    "expected {\"path\": \"src/a.rs\"} as the input".to_owned(),
+                ))
+            });
+        };
+        let path = path.to_owned();
+        let ask = self
+            .seen
+            .read_ask(&format!("base:{}", ask_key(&input, &path)));
+        if ask > 1 {
+            let notice = unchanged_notice(ask, &format!("base:{path}"));
+            return Box::pin(async move { Ok(ToolOutput::success(notice)) });
+        }
+        if self.head_only {
+            let notice = head_only_notice(self.name());
+            return Box::pin(async move { Ok(ToolOutput::success(notice)) });
+        }
+        if let Some(refusal) = spend(&self.budget, self.cap, &format!("base:{path}")) {
+            return Box::pin(async move { Ok(ToolOutput::success(refusal)) });
+        }
+        let viewed = self.inner.call(input, context);
+        let base = self.base.clone();
+        Box::pin(async move {
+            let viewed = viewed.await?;
+            let text = viewed.text_content();
+            Ok(ToolOutput::success(format!(
+                "{path} at base {base}\n{text}"
+            )))
+        })
+    }
+
+    fn is_concurrency_safe(&self) -> bool {
+        true
+    }
+}
+
+impl Tool for SearchAtBase {
+    fn name(&self) -> &'static str {
+        "search_at_base"
+    }
+
+    fn description(&self) -> &'static str {
+        "Search the pinned base tree with a POSIX basic regex — the text the branch started with; input {\"pattern\": \"fn name(\"}. A match only at head is new text; a match at both is pre-existing"
+    }
+
+    fn schema(&self) -> ToolSchema {
+        read_schema(self.name(), self.description(), "pattern")
+    }
+
+    fn call(
+        &self,
+        input: Value,
+        _context: &ToolContext,
+    ) -> Pin<Box<dyn Future<Output = Result<ToolOutput, ToolError>> + Send + '_>> {
+        let gateway = Arc::clone(&self.gateway);
+        let budget = Arc::clone(&self.budget);
+        let cap = self.cap;
+        let seen = Arc::clone(&self.seen);
+        let head_only = self.head_only;
+        Box::pin(async move {
+            let Some(pattern) = input.get("pattern").and_then(Value::as_str) else {
+                return Ok(ToolOutput::success(
+                    "expected {\"pattern\": \"fn target(\"} as the input".to_owned(),
+                ));
+            };
+            let ask = seen.search_ask(&format!("base:{pattern}"));
+            if ask > 1 {
+                return Ok(ToolOutput::success(unchanged_notice(ask, pattern)));
+            }
+            if head_only {
+                return Ok(ToolOutput::success(head_only_notice("search_at_base")));
+            }
+            if let Some(refusal) = spend(&budget, cap, &format!("base:{pattern}")) {
+                return Ok(ToolOutput::success(refusal));
+            }
+            match gateway.search_at_base(pattern, SEARCH_CAP) {
+                Ok(hits) if hits.is_empty() => Ok(ToolOutput::success(format!(
+                    "no matches for {pattern} at base"
+                ))),
+                Ok(hits) => {
+                    let lines = hits
+                        .iter()
+                        .map(|hit| format!("{}:{}: {}", hit.file, hit.line, hit.text))
+                        .collect::<Vec<_>>();
+                    Ok(ToolOutput::success(lines.join("\n")))
+                }
+                Err(err) => Ok(ToolOutput::success(format!("search at base failed: {err}"))),
+            }
+        })
+    }
+
+    fn is_concurrency_safe(&self) -> bool {
+        true
+    }
+}
+
+impl Tool for OutlineAtHead {
+    fn name(&self) -> &'static str {
+        "outline_at_head"
+    }
+
+    fn description(&self) -> &'static str {
+        "Symbol table of a file at the pinned head — kind, name and line span per symbol (fn, struct, enum, trait, impl, mod, const, static, type, macro_rules), nested items included — so you can see the structure before reading; input {\"path\": \"src/a.rs\"}. Rust has a recipe; other languages answer unavailable"
+    }
+
+    fn schema(&self) -> ToolSchema {
+        read_schema(self.name(), self.description(), "path")
+    }
+
+    fn call(
+        &self,
+        input: Value,
+        _context: &ToolContext,
+    ) -> Pin<Box<dyn Future<Output = Result<ToolOutput, ToolError>> + Send + '_>> {
+        let gateway = Arc::clone(&self.gateway);
+        let budget = Arc::clone(&self.budget);
+        let cap = self.cap;
+        let seen = Arc::clone(&self.seen);
+        let gaps = Arc::clone(&self.gaps);
+        Box::pin(async move {
+            let Some(path) = input.get("path").and_then(Value::as_str) else {
+                return Ok(ToolOutput::success(
+                    "expected {\"path\": \"src/a.rs\"} as the input".to_owned(),
+                ));
+            };
+            let ask = seen.read_ask(&format!("outline:{path}"));
+            if ask > 1 {
+                return Ok(ToolOutput::success(unchanged_notice(
+                    ask,
+                    &format!("outline:{path}"),
+                )));
+            }
+            if let Some(refusal) = spend(&budget, cap, &format!("outline:{path}")) {
+                return Ok(ToolOutput::success(refusal));
+            }
+            let Some(recipe) = outline::recipe_for(path) else {
+                let extension = path
+                    .rsplit_once('.')
+                    .map_or("?", |(_, extension)| extension);
+                record_gap(&gaps, &format!("outline: no recipe for .{extension}"));
+                return Ok(ToolOutput::success(format!(
+                    "outline unavailable for {path}: no recipe for .{extension} files"
+                )));
+            };
+            match gateway.read_file_at_head(path) {
+                Err(err) => Ok(ToolOutput::success(format!("outline failed: {err}"))),
+                Ok(snapshot) => {
+                    let symbols = outline::outline(recipe, &snapshot.content);
+                    if symbols.is_empty() {
+                        return Ok(ToolOutput::success(format!("no symbols in {path}")));
+                    }
+                    let cut = symbols.len().saturating_sub(OUTLINE_CAP);
+                    let shown: Vec<outline::Symbol> =
+                        symbols.iter().take(OUTLINE_CAP).cloned().collect();
+                    let text = match cut {
+                        0 => outline::render(&shown),
+                        _ => format!("{}\n… {cut} more symbols", outline::render(&shown)),
+                    };
+                    Ok(ToolOutput::success(format!("{path}\n{text}")))
+                }
+            }
+        })
+    }
+
+    fn is_concurrency_safe(&self) -> bool {
+        true
+    }
+}
+
 #[must_use]
 pub fn region_registry(
     gateway: Arc<dyn PrGateway>,
@@ -322,6 +649,7 @@ pub fn region_registry(
     cap: usize,
     search: bool,
     served: &Arc<std::sync::Mutex<crate::contracts::ServedReads>>,
+    gaps: &Arc<OutlineGaps>,
 ) -> ToolRegistry {
     let registry = ToolRegistry::new();
     let seen = Arc::new(SeenCalls::default());
@@ -333,8 +661,34 @@ pub fn region_registry(
         Arc::clone(served),
     ));
     if search {
-        registry.register(SearchAtHead::new(gateway, budget, cap, seen));
+        registry.register(SearchAtHead::new(
+            Arc::clone(&gateway),
+            Arc::clone(&budget),
+            cap,
+            Arc::clone(&seen),
+        ));
     }
+    registry.register(ReadFileAtBase::new(
+        Arc::clone(&gateway),
+        Arc::clone(&budget),
+        cap,
+        Arc::clone(&seen),
+    ));
+    if search {
+        registry.register(SearchAtBase::new(
+            Arc::clone(&gateway),
+            Arc::clone(&budget),
+            cap,
+            Arc::clone(&seen),
+        ));
+    }
+    registry.register(OutlineAtHead::new(
+        gateway,
+        budget,
+        cap,
+        seen,
+        Arc::clone(gaps),
+    ));
     registry
 }
 
@@ -344,6 +698,16 @@ mod tests {
 
     fn test_served() -> Arc<std::sync::Mutex<crate::contracts::ServedReads>> {
         Arc::new(std::sync::Mutex::new(crate::contracts::ServedReads::new()))
+    }
+
+    fn sorted_names(registry: &ToolRegistry) -> Vec<String> {
+        let mut names = registry.tool_names();
+        names.sort();
+        names
+    }
+
+    fn test_gaps() -> Arc<OutlineGaps> {
+        Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()))
     }
     use crate::contracts::{DiffSource, FileSnapshot, PinnedRange, SearchHit};
     use crate::error::DtError;
@@ -891,26 +1255,24 @@ mod tests {
     }
 
     #[test]
-    fn the_search_tool_is_absent_when_disabled() {
+    fn the_search_tools_are_absent_when_disabled() {
         let gateway: Arc<dyn PrGateway> = Arc::new(FakeGateway {
             content: String::new(),
         });
         let served = test_served();
+        let gaps = test_gaps();
         let read_only = region_registry(
             Arc::clone(&gateway),
             Arc::new(AtomicUsize::new(0)),
             10,
             false,
             &served,
+            &gaps,
         );
         assert_eq!(
-            read_only
-                .all_schemas()
-                .iter()
-                .map(|schema| schema.tool.as_str())
-                .collect::<Vec<_>>(),
-            vec!["read_file_at_head"],
-            "a disabled search tool is never advertised"
+            sorted_names(&read_only),
+            vec!["outline_at_head", "read_file_at_base", "read_file_at_head"],
+            "a disabled search tool is never advertised, on either side of the range"
         );
         let both = region_registry(
             gateway,
@@ -918,7 +1280,297 @@ mod tests {
             10,
             true,
             &test_served(),
+            &test_gaps(),
         );
-        assert_eq!(both.all_schemas().len(), 2);
+        assert_eq!(
+            sorted_names(&both),
+            vec![
+                "outline_at_head",
+                "read_file_at_base",
+                "read_file_at_head",
+                "search_at_base",
+                "search_at_head"
+            ]
+        );
+    }
+
+    struct RangeGateway {
+        head: String,
+        base: String,
+        base_reads: std::sync::atomic::AtomicUsize,
+    }
+
+    impl PrGateway for RangeGateway {
+        fn pinned_range(&self) -> PinnedRange {
+            PinnedRange {
+                base_sha: "base123".to_owned(),
+                head_sha: "head456".to_owned(),
+            }
+        }
+        fn diff(&self) -> DiffSource {
+            DiffSource::Unified(String::new())
+        }
+        fn read_file_at_head(&self, path: &str) -> Result<FileSnapshot, DtError> {
+            Ok(FileSnapshot {
+                path: path.to_owned(),
+                content: self.head.clone(),
+            })
+        }
+        fn read_file_at_base(&self, path: &str) -> Result<FileSnapshot, DtError> {
+            self.base_reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(FileSnapshot {
+                path: path.to_owned(),
+                content: self.base.clone(),
+            })
+        }
+        fn list_files_at_head(&self) -> Result<Vec<String>, DtError> {
+            Ok(Vec::new())
+        }
+        fn search_at_head(&self, pattern: &str, _cap: usize) -> Result<Vec<SearchHit>, DtError> {
+            Ok(keeping(pattern, "src/fresh.rs", 2, "fresh_marker"))
+        }
+        fn search_at_base(&self, pattern: &str, _cap: usize) -> Result<Vec<SearchHit>, DtError> {
+            Ok(keeping(pattern, "src/legacy.rs", 7, "legacy_marker"))
+        }
+    }
+
+    fn keeping(pattern: &str, file: &str, line: u32, text: &str) -> Vec<SearchHit> {
+        (text.contains(pattern))
+            .then(|| SearchHit {
+                file: file.to_owned(),
+                line,
+                text: text.to_owned(),
+            })
+            .into_iter()
+            .collect()
+    }
+
+    fn range_gateway() -> Arc<RangeGateway> {
+        Arc::new(RangeGateway {
+            head: "struct Fresh {\n    fn head_only() {}\n}\n".to_owned(),
+            base: "fn legacy() {}\nfn kept() {}\n".to_owned(),
+            base_reads: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+
+    struct HeadOnlyGateway {
+        base_reads: Arc<AtomicUsize>,
+    }
+
+    impl PrGateway for HeadOnlyGateway {
+        fn pinned_range(&self) -> PinnedRange {
+            PinnedRange {
+                base_sha: "head456".to_owned(),
+                head_sha: "head456".to_owned(),
+            }
+        }
+        fn diff(&self) -> DiffSource {
+            DiffSource::Unified(String::new())
+        }
+        fn read_file_at_head(&self, path: &str) -> Result<FileSnapshot, DtError> {
+            Ok(FileSnapshot {
+                path: path.to_owned(),
+                content: String::new(),
+            })
+        }
+        fn read_file_at_base(&self, path: &str) -> Result<FileSnapshot, DtError> {
+            self.base_reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(FileSnapshot {
+                path: path.to_owned(),
+                content: String::new(),
+            })
+        }
+        fn list_files_at_head(&self) -> Result<Vec<String>, DtError> {
+            Ok(Vec::new())
+        }
+        fn search_at_head(&self, _pattern: &str, _cap: usize) -> Result<Vec<SearchHit>, DtError> {
+            Ok(Vec::new())
+        }
+        fn search_at_base(&self, _pattern: &str, _cap: usize) -> Result<Vec<SearchHit>, DtError> {
+            self.base_reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(Vec::new())
+        }
+    }
+
+    fn evidence_registry(
+        gateway: Arc<dyn PrGateway>,
+        cap: usize,
+        served: &Arc<std::sync::Mutex<crate::contracts::ServedReads>>,
+        gaps: &Arc<OutlineGaps>,
+    ) -> ToolRegistry {
+        region_registry(
+            gateway,
+            Arc::new(AtomicUsize::new(0)),
+            cap,
+            true,
+            served,
+            gaps,
+        )
+    }
+
+    async fn call_text(
+        registry: &ToolRegistry,
+        name: &str,
+        input: Value,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let tool = registry
+            .get(name)
+            .ok_or_else(|| format!("no tool {name:?}"))?;
+        let context = ToolContext::default();
+        Ok(tool.call(input, &context).await?.text_content())
+    }
+
+    #[tokio::test]
+    async fn the_outline_tool_lists_symbols_with_kinds_and_spans()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let gateway: Arc<dyn PrGateway> = Arc::new(FakeGateway {
+            content: "pub struct Holder {\n    field: u8,\n}\n\nimpl Holder {\n    fn target(&self) -> u8 { self.field }\n}\n"
+                .to_owned(),
+        });
+        let registry = evidence_registry(gateway, 10, &test_served(), &test_gaps());
+        let text = call_text(&registry, "outline_at_head", json!({"path": "src/a.rs"})).await?;
+        assert_eq!(
+            text, "src/a.rs\nstruct Holder 1-3\nimpl Holder 5-7\nfn target 6-6",
+            "kind, name and span per symbol, nested items included"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_language_without_a_recipe_answers_unavailable_without_failing_the_round()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let gateway: Arc<dyn PrGateway> = Arc::new(FakeGateway {
+            content: "def target(): pass\n".to_owned(),
+        });
+        let gaps = test_gaps();
+        let registry = evidence_registry(Arc::clone(&gateway), 10, &test_served(), &gaps);
+        let text = call_text(&registry, "outline_at_head", json!({"path": "src/app.py"})).await?;
+        assert_eq!(
+            text, "outline unavailable for src/app.py: no recipe for .py files",
+            "the tool answers, it never errors the round"
+        );
+        assert_eq!(
+            *gaps
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            std::collections::BTreeSet::from(["outline: no recipe for .py".to_owned()]),
+            "the unavailable recipe is recorded per run"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_base_read_returns_the_pinned_base_snapshot_not_head()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let served = test_served();
+        let registry = evidence_registry(range_gateway(), 10, &served, &test_gaps());
+        let text = call_text(&registry, "read_file_at_base", json!({"path": "src/a.rs"})).await?;
+        assert!(
+            text.contains("at base base123") && text.contains("fn legacy() {}"),
+            "the view names the base and shows what the branch started from: {text}"
+        );
+        assert!(
+            !text.contains("Fresh"),
+            "head content never rides a base read: {text}"
+        );
+        assert!(
+            served
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty(),
+            "a base read grounds nothing: its line numbers are not head lines"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn base_and_head_search_separate_new_text_from_preexisting()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let registry = evidence_registry(range_gateway(), 10, &test_served(), &test_gaps());
+        let at_head = call_text(&registry, "search_at_head", json!({"pattern": "marker"})).await?;
+        let at_base = call_text(&registry, "search_at_base", json!({"pattern": "marker"})).await?;
+        assert_eq!(at_head, "src/fresh.rs:2: fresh_marker");
+        assert_eq!(at_base, "src/legacy.rs:7: legacy_marker");
+        let absent = call_text(&registry, "search_at_base", json!({"pattern": "other"})).await?;
+        assert_eq!(absent, "no matches for other at base");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_evidence_tools_share_the_region_call_cap() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let registry = evidence_registry(range_gateway(), 2, &test_served(), &test_gaps());
+        call_text(&registry, "outline_at_head", json!({"path": "src/a.rs"})).await?;
+        call_text(&registry, "read_file_at_base", json!({"path": "src/a.rs"})).await?;
+        let refused = call_text(&registry, "search_at_base", json!({"pattern": "fn "})).await?;
+        assert!(
+            refused.contains("budget of 2 calls is exhausted"),
+            "the third evidence call is refused by the shared cap: {refused}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_head_only_review_answers_no_base_is_pinned_without_reading()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let base_reads = Arc::new(AtomicUsize::new(0));
+        let gateway: Arc<dyn PrGateway> = Arc::new(HeadOnlyGateway {
+            base_reads: Arc::clone(&base_reads),
+        });
+        let registry = evidence_registry(gateway, 10, &test_served(), &test_gaps());
+        let read = call_text(&registry, "read_file_at_base", json!({"path": "src/a.rs"})).await?;
+        let search = call_text(&registry, "search_at_base", json!({"pattern": "fn "})).await?;
+        assert!(
+            read.contains("no base is pinned") && search.contains("no base is pinned"),
+            "both base tools say so: {read:?} / {search:?}"
+        );
+        assert_eq!(
+            base_reads.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "a head-only review never reads the base"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_repeated_evidence_call_answers_with_the_unchanged_notice()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let registry = evidence_registry(range_gateway(), 10, &test_served(), &test_gaps());
+        call_text(&registry, "outline_at_head", json!({"path": "src/a.rs"})).await?;
+        let again = call_text(&registry, "outline_at_head", json!({"path": "src/a.rs"})).await?;
+        assert!(
+            again.starts_with("unchanged (ask #2 of outline:src/a.rs)"),
+            "the loop-detector signature never re-forms: {again}"
+        );
+        let base = call_text(&registry, "read_file_at_base", json!({"path": "src/a.rs"})).await?;
+        let head = call_text(&registry, "read_file_at_head", json!({"path": "src/a.rs"})).await?;
+        assert!(
+            !head.starts_with("unchanged"),
+            "a head read is not a repeat of a base read: {head}"
+        );
+        assert!(base.contains("at base base123"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_outline_past_the_cap_names_how_many_symbols_were_cut()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let content: String = (0..400)
+            .map(|index| format!("fn f{index}() {{}}\n"))
+            .collect::<Vec<_>>()
+            .concat();
+        let gateway: Arc<dyn PrGateway> = Arc::new(FakeGateway { content });
+        let registry = evidence_registry(gateway, 10, &test_served(), &test_gaps());
+        let text = call_text(&registry, "outline_at_head", json!({"path": "src/a.rs"})).await?;
+        assert!(
+            text.ends_with("… 100 more symbols"),
+            "the cut is named, never silent: …{}",
+            &text[text.len().saturating_sub(40)..]
+        );
+        assert!(!text.contains("fn f299") || !text.contains("fn f300"));
+        Ok(())
     }
 }
