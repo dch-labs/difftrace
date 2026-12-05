@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::aspects::AspectRegistry;
 use crate::contracts::{
     CellVerdict, CiteAuthority, ClaimType, CoveragePlan, CoverageSummary, DropReason, Dropped,
-    FileCoverage, Finding, FindingDraft, FindingFailure, JudgeReport, OracleResults, OracleVerdict,
-    Reconciled, RegionStats, RoundState, RoundVerdict, Severity, ToolEvidence, WeakLead,
-    repaired_title, validate_finding,
+    FileCoverage, Finding, FindingFailure, JudgeReport, OracleResults, OracleVerdict, Reconciled,
+    RegionStats, RoundState, RoundVerdict, Severity, ToolEvidence, WeakLead, repaired_title,
+    validate_finding,
 };
 use crate::error::JudgeId;
 use crate::identity::{same_spot, titles_overlap_enough};
@@ -46,9 +46,18 @@ fn repair_cites(
     })
 }
 
+fn with_normalized_claim(mut finding: Finding, authority: &CiteAuthority<'_>) -> Finding {
+    if finding.claim == ClaimType::InDiff && authority.index.cites_no_added_line(&finding.evidence)
+    {
+        finding.claim = ClaimType::AdjacentPreexisting;
+    }
+    finding
+}
+
 fn repair_title(finding: &Finding) -> Option<Finding> {
     let title = repaired_title(finding)?;
-    Some(Finding::new(FindingDraft {
+    Some(Finding {
+        id: finding.id.clone(),
         region: finding.region,
         aspect: finding.aspect.clone(),
         title,
@@ -57,7 +66,8 @@ fn repair_title(finding: &Finding) -> Option<Finding> {
         evidence: finding.evidence.clone(),
         severity: finding.severity,
         fix_hint: finding.fix_hint.clone(),
-    }))
+        discarded_cites: finding.discarded_cites,
+    })
 }
 
 struct Candidate {
@@ -295,19 +305,11 @@ fn sort_finding(
     dropped: &mut Vec<Dropped>,
 ) {
     match validate_finding(finding, region, authority, aspects) {
-        Ok(()) => {
-            let mut finding = finding.clone();
-            if finding.claim == ClaimType::InDiff
-                && authority.index.cites_no_added_line(&finding.evidence)
-            {
-                finding.claim = ClaimType::AdjacentPreexisting;
-            }
-            candidates.push(Candidate {
-                judge: judge.to_owned(),
-                profile: judge_profile(judge),
-                finding,
-            });
-        }
+        Ok(()) => candidates.push(Candidate {
+            judge: judge.to_owned(),
+            profile: judge_profile(judge),
+            finding: with_normalized_claim(finding.clone(), authority),
+        }),
         Err(FindingFailure::Weaken(reason)) => {
             let finding =
                 repair_cites(finding, region, authority).unwrap_or_else(|| finding.clone());
@@ -330,7 +332,7 @@ fn sort_finding(
                     Ok(()) => candidates.push(Candidate {
                         judge: judge.to_owned(),
                         profile: judge_profile(judge),
-                        finding: repaired,
+                        finding: with_normalized_claim(repaired, authority),
                     }),
                     Err(FindingFailure::Weaken(remaining)) => weak.push(WeakLead {
                         judge: judge.to_owned(),
@@ -1098,6 +1100,81 @@ mod tests {
             verdict.blocking_count(),
             1,
             "two repaired votes confirm, and a warning confirmation blocks"
+        );
+        Ok(())
+    }
+
+    fn long_title_finding(evidence_line: u32, claim: ClaimType) -> Finding {
+        Finding::new(FindingDraft {
+            region: RegionId(0),
+            aspect: AspectId("error-paths".to_owned()),
+            title: "the guard is released before the walk reaches the lock and the read that follows observes a torn value across every caller"
+                .to_owned(),
+            mechanism: "the walk reaches src/a.rs:3 and the guard fails".to_owned(),
+            claim,
+            evidence: vec![Cite {
+                file: "src/a.rs".to_owned(),
+                line: evidence_line,
+            }],
+            severity: Severity::Warning,
+            fix_hint: None,
+        })
+    }
+
+    #[test]
+    fn a_repaired_candidate_is_narrowed_to_adjacent_preexisting_on_unchanged_lines()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let finding = long_title_finding(2, ClaimType::InDiff);
+        let reports = [report("zai:glm-5.3", vec![defect(&finding)])];
+        let verdict = drive(
+            &reports,
+            &["zai:glm-5.3"],
+            &state(),
+            &OracleResults::default(),
+            &[],
+        )?;
+        assert!(verdict.weak.is_empty(), "{:?}", verdict.weak);
+        assert_eq!(
+            verdict.solo.first().map(|entry| entry.finding.claim),
+            Some(ClaimType::AdjacentPreexisting),
+            "evidence on a context line only is pre-existing, repaired or not"
+        );
+        let added = long_title_finding(3, ClaimType::InDiff);
+        let reports = [report("zai:glm-5.3", vec![defect(&added)])];
+        let verdict = drive(
+            &reports,
+            &["zai:glm-5.3"],
+            &state(),
+            &OracleResults::default(),
+            &[],
+        )?;
+        assert_eq!(
+            verdict.solo.first().map(|entry| entry.finding.claim),
+            Some(ClaimType::InDiff),
+            "evidence on an added line stays in-diff"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_oracle_confirmation_on_the_pre_repair_id_promotes_the_repaired_candidate()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let finding = long_title_finding(3, ClaimType::InDiff);
+        let oracle = OracleResults {
+            verdicts: BTreeMap::from([(finding.id.clone(), OracleVerdict::Confirmed)]),
+        };
+        let reports = [report("zai:glm-5.3", vec![defect(&finding)])];
+        let verdict = drive(&reports, &["zai:glm-5.3"], &state(), &oracle, &[])?;
+        assert!(verdict.solo.is_empty(), "{:?}", verdict.solo);
+        let entry = verdict.confirmed.first().ok_or("the oracle promotes it")?;
+        assert_eq!(
+            entry.finding.id, finding.id,
+            "the repaired candidate keeps the id the oracle ruled on"
+        );
+        assert!(
+            entry.finding.title.chars().count() <= 80,
+            "under its repaired title: {:?}",
+            entry.finding.title
         );
         Ok(())
     }

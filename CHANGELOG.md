@@ -192,11 +192,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   finding validated, so a correct warning with a long title never
   reached quorum or the verdict (one loopctl run lost eight such leads,
   all about one real defect). The repaired finding is now a candidate
-  like any other: it groups, confirms and blocks on its severity; a
-  repair that still fails validation stays a weak lead naming the
-  remaining reason. Pinned by
-  `a_title_repaired_to_a_valid_finding_is_a_candidate_not_a_lead` and
-  the unchanged `a_malformed_title_is_repaired_from_the_mechanism_not_dropped`.
+  like any other: it groups, confirms and blocks on its severity, its
+  claim is narrowed to `AdjacentPreexisting` on unchanged-line evidence
+  exactly as a direct candidate's would be, and it keeps the id it had
+  before the repair, so an oracle confirmation or a standing issue keyed
+  by that id still applies to it; a repair that still fails validation
+  stays a weak lead naming the remaining reason. Pinned by
+  `a_title_repaired_to_a_valid_finding_is_a_candidate_not_a_lead`,
+  `a_repaired_candidate_is_narrowed_to_adjacent_preexisting_on_unchanged_lines`,
+  `an_oracle_confirmation_on_the_pre_repair_id_promotes_the_repaired_candidate`
+  and the unchanged
+  `a_malformed_title_is_repaired_from_the_mechanism_not_dropped`.
 
 - **A finding whose mechanism cites the region in prose is no longer
   demoted to a weak lead** — the mechanism gate mined `path:line`
