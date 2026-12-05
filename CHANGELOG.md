@@ -186,6 +186,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A repaired title no longer parks a valid finding** — a finding
+  dropped only for a title over 80 characters used to be repaired and
+  then recorded as a `needs-repair` weak lead even when the repaired
+  finding validated, so a correct warning with a long title never
+  reached quorum or the verdict (one loopctl run lost eight such leads,
+  all about one real defect). The repaired finding is now a candidate
+  like any other: it groups, confirms and blocks on its severity; a
+  repair that still fails validation stays a weak lead naming the
+  remaining reason. Pinned by
+  `a_title_repaired_to_a_valid_finding_is_a_candidate_not_a_lead` and
+  the unchanged `a_malformed_title_is_repaired_from_the_mechanism_not_dropped`.
+
 - **A finding whose mechanism cites the region in prose is no longer
   demoted to a weak lead** — the mechanism gate mined `path:line`
   cites by whitespace-splitting, so a range (`config.rs:621-626`), a

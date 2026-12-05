@@ -326,20 +326,27 @@ fn sort_finding(
                 None
             };
             match repaired {
-                Some(repaired) => {
-                    let reason = match validate_finding(&repaired, region, authority, aspects) {
-                        Ok(()) => DropReason::NeedsRepair,
-                        Err(FindingFailure::Weaken(remaining)) => remaining,
-                        Err(FindingFailure::Drop(_)) => reason,
-                    };
-                    weak.push(WeakLead {
+                Some(repaired) => match validate_finding(&repaired, region, authority, aspects) {
+                    Ok(()) => candidates.push(Candidate {
+                        judge: judge.to_owned(),
+                        profile: judge_profile(judge),
+                        finding: repaired,
+                    }),
+                    Err(FindingFailure::Weaken(remaining)) => weak.push(WeakLead {
+                        judge: judge.to_owned(),
+                        finding: repaired,
+                        reason: remaining,
+                        repaired: Some(finding.title.clone()),
+                        also_at: Vec::new(),
+                    }),
+                    Err(FindingFailure::Drop(_)) => weak.push(WeakLead {
                         judge: judge.to_owned(),
                         finding: repaired,
                         reason,
                         repaired: Some(finding.title.clone()),
                         also_at: Vec::new(),
-                    });
-                }
+                    }),
+                },
                 None => dropped.push(Dropped {
                     judge: judge.to_owned(),
                     finding: finding.clone(),
@@ -1034,6 +1041,64 @@ mod tests {
         assert!(verdict.weak.is_empty(), "{:?}", verdict.weak);
         assert_eq!(verdict.confirmed.len(), 1);
         assert_eq!(verdict.blocking_count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_title_repaired_to_a_valid_finding_is_a_candidate_not_a_lead()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mechanism = "the walk reaches src/a.rs:3 and the guard fails".to_owned();
+        let finding = Finding::new(FindingDraft {
+            region: RegionId(0),
+            aspect: AspectId("error-paths".to_owned()),
+            title: "the guard is released before the walk reaches the lock and the read that follows observes a torn value across every caller".to_owned(),
+            mechanism: mechanism.clone(),
+            claim: ClaimType::InDiff,
+            evidence: vec![Cite {
+                file: "src/a.rs".to_owned(),
+                line: 3,
+            }],
+            severity: Severity::Warning,
+            fix_hint: None,
+        });
+        assert!(
+            finding.title.chars().count() > 80,
+            "the fixture title is over the cap"
+        );
+        let reports = [
+            report("zai:glm-5.3", vec![defect(&finding)]),
+            report("zai:glm-5.4", vec![defect(&finding)]),
+        ];
+        let verdict = drive(
+            &reports,
+            &["zai:glm-5.3", "zai:glm-5.4"],
+            &state(),
+            &OracleResults::default(),
+            &[],
+        )?;
+        assert!(
+            verdict.weak.is_empty() && verdict.dropped.is_empty(),
+            "a cosmetic title never parks or destroys a valid finding: {:?} {:?}",
+            verdict.weak,
+            verdict.dropped
+        );
+        let entry = verdict
+            .confirmed
+            .first()
+            .ok_or("the repaired finding is a candidate")?;
+        assert!(
+            entry.finding.title.chars().count() <= 80,
+            "the repaired title fits the schema: {:?}",
+            entry.finding.title
+        );
+        assert_eq!(entry.finding.mechanism, mechanism);
+        assert_eq!(entry.finding.severity, Severity::Warning);
+        assert_eq!(entry.finding.claim, ClaimType::InDiff);
+        assert_eq!(
+            verdict.blocking_count(),
+            1,
+            "two repaired votes confirm, and a warning confirmation blocks"
+        );
         Ok(())
     }
 
