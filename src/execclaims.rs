@@ -68,7 +68,7 @@ pub fn execute_claims(
             continue;
         };
         let spec = CommandSpec {
-            argv: argv.clone(),
+            argv,
             cwd: Some(repo.to_path_buf()),
             timeout_secs: remaining.as_secs(),
         };

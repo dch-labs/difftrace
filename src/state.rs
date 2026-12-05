@@ -464,7 +464,7 @@ mod tests {
         );
         let removed_all = clear_suppression(&mut state, None);
         assert_eq!(removed_all, 1, "clearing without an id empties the set");
-        assert!(state.suppressions.is_empty());
+        assert_eq!(state.suppressions, Vec::new());
         assert!(
             state
                 .issues

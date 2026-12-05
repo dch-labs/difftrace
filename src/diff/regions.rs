@@ -360,7 +360,7 @@ diff --git a/gone.rs b/gone.rs
     #[test]
     fn a_pure_deletion_anchors_nothing() -> Result<(), Box<dyn std::error::Error>> {
         let index = DiffIndex::parse(DIFF)?;
-        assert!(index.added_lines("gone.rs").is_empty());
+        assert_eq!(index.added_lines("gone.rs"), Vec::<u32>::new());
         assert!(index.span("gone.rs").is_none());
         let regions = build_regions(DIFF, Scope::Diff)?;
         assert!(regions.iter().all(|region| region.file != "gone.rs"));
@@ -615,7 +615,7 @@ diff --git a/gone.rs b/gone.rs
             vec!["migrate.sql"],
             "deleting a last `--` comment line is a legitimate diff, never a parse error"
         );
-        assert!(index.added_lines("migrate.sql").is_empty());
+        assert_eq!(index.added_lines("migrate.sql"), Vec::<u32>::new());
         Ok(())
     }
 
@@ -700,7 +700,7 @@ diff --git a/gone.rs b/gone.rs
     fn a_rename_only_diff_parses_as_an_empty_index() -> Result<(), Box<dyn std::error::Error>> {
         let diff = "diff --git a/old.rs b/new.rs\nsimilarity index 100%\nrename from old.rs\nrename to new.rs\n";
         let index = DiffIndex::parse(diff)?;
-        assert!(index.files().is_empty());
+        assert_eq!(index.files(), Vec::<&str>::new());
         Ok(())
     }
 
@@ -708,7 +708,7 @@ diff --git a/gone.rs b/gone.rs
     fn a_mode_only_diff_parses_as_an_empty_index() -> Result<(), Box<dyn std::error::Error>> {
         let diff = "diff --git a/script.sh b/script.sh\nold mode 100644\nnew mode 100755\n";
         let index = DiffIndex::parse(diff)?;
-        assert!(index.files().is_empty());
+        assert_eq!(index.files(), Vec::<&str>::new());
         Ok(())
     }
 
@@ -716,7 +716,7 @@ diff --git a/gone.rs b/gone.rs
     fn a_binary_only_diff_parses_as_an_empty_index() -> Result<(), Box<dyn std::error::Error>> {
         let diff = "diff --git a/logo.png b/logo.png\nindex 1234567..89abcde 100644\nBinary files a/logo.png and b/logo.png differ\n";
         let index = DiffIndex::parse(diff)?;
-        assert!(index.files().is_empty());
+        assert_eq!(index.files(), Vec::<&str>::new());
         Ok(())
     }
 }

@@ -457,15 +457,12 @@ fn mutation_runs(args: &Args) -> Result<(), DtError> {
             run_findings.push(harvested);
         }
 
-        let titles = run_findings
-            .first()
-            .map(|findings| {
-                findings
-                    .iter()
-                    .map(|finding| finding.title.clone())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+        let titles = run_findings.first().map_or_default(|findings| {
+            findings
+                .iter()
+                .map(|finding| finding.title.clone())
+                .collect::<Vec<_>>()
+        });
         let hit = metrics::mutation_hit(&titles, &case.expect_title_tokens);
         results.push(CaseOutcome { hit, run_findings });
         eprintln!(

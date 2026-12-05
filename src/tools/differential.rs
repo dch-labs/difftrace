@@ -591,7 +591,7 @@ mod tests {
             .map(|index| finding("clippy", &format!("src/{:03}.rs", 24 - index), 1, "debt"))
             .collect();
         let (new, context) = attribute(&head, &head);
-        assert!(new.is_empty());
+        assert_eq!(new, Vec::new());
         assert_eq!(
             context.len(),
             CONTEXT_CAP,

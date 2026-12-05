@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn a_local_profile_rejects_a_non_default_max_tokens_loudly() {
         let outcome = client_for_profile("local", settings_of(65_536));
-        let err = outcome.err().map(|err| err.to_string()).unwrap_or_default();
+        let err = outcome.err().map_or_default(|err| err.to_string());
         assert!(
             err.contains("max_tokens") && err.contains("65536"),
             "the rejection names the knob and its value: {err}"
@@ -270,7 +270,7 @@ mod tests {
         guard.set("ANTHROPIC_API_KEY", "	");
         let blank_anthropic = client_for_profile("anthropic", settings_of(1024));
         let _unused = std::fs::remove_dir_all(&home);
-        let zai_cause = no_key.err().map(|err| err.to_string()).unwrap_or_default();
+        let zai_cause = no_key.err().map_or_default(|err| err.to_string());
         assert!(
             zai_cause.contains("ZAI_API_KEY") && zai_cause.contains("whitespace-only"),
             "a whitespace key is a loud configuration error naming the variable: {zai_cause}"
@@ -279,10 +279,7 @@ mod tests {
             with_key.is_ok(),
             "a real key beside blank neighbors still starts"
         );
-        let anthropic_cause = blank_anthropic
-            .err()
-            .map(|err| err.to_string())
-            .unwrap_or_default();
+        let anthropic_cause = blank_anthropic.err().map_or_default(|err| err.to_string());
         assert!(
             anthropic_cause.contains("ANTHROPIC_API_KEY")
                 && anthropic_cause.contains("whitespace-only"),

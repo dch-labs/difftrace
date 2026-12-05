@@ -5,9 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased — 0.12.0-alpha.1, the rewrite branch]
+## [Unreleased — 0.12.0-alpha.2, the rewrite branch]
 
 ### Added
+
+- **Judge evidence tools: outline + base-SHA archaeology** — three
+  tools beside the read and search at head, closing the evidence gap
+  the 2026-11-01 CodeRabbit comparison exposed: `outline_at_head`
+  (kind, name and line span per symbol — Rust behind a per-language
+  recipe seam, a hand-rolled scanner that reads raw strings with or
+  without hashes, byte raw strings, raw identifiers such as `r#match`
+  and escaped newlines correctly, lists generic and `where`-bounded
+  unions, never mistakes a `*const u8` or a `const N: usize` generic
+  parameter for a const item, never an `impl Trait` type for an impl
+  block, reads a comparison inside a const expression block as no
+  generic delimiter, and ends a const or static at its own `;` rather
+  than inside an initializer block, so the crate keeps its dependency
+  floor; a language without a recipe answers unavailable and is
+  recorded in the report's `tools_unavailable`), `read_file_at_base`
+  and `search_at_base` (the pinned range's base, never a mutable
+  remote), so head against base separates text the branch introduced
+  from pre-existing debt. All three share the per-region call cap and
+  the repeat-call notice; a base read never records a served window
+  (base line numbers are not head lines); a head-only review (base ==
+  head) answers "no base is pinned" without reading. The judge prompt's
+  first item now tells judges to probe occurrence and recency before
+  judging a pattern. Pinned by
+  `the_outline_tool_lists_symbols_with_kinds_and_spans`,
+  `a_language_without_a_recipe_answers_unavailable_without_failing_the_round`,
+  `a_base_read_returns_the_pinned_base_snapshot_not_head`,
+  `base_and_head_search_separate_new_text_from_preexisting`,
+  `the_evidence_tools_share_the_region_call_cap`,
+  `the_prompt_tells_judges_to_probe_occurrence_and_recency`,
+  `outline_gaps_join_the_verdict_sorted_and_deduped_once`, and the
+  recipe's own suite in `judges/outline.rs`.
 
 - **Parity gate tooling** — `eval-run --parity --v1 <metrics.json>
   --current <metrics.json>` renders `eval/reports/current-vs-v1.md` (the M1–M5
@@ -154,6 +185,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   ceiling) and reject the knob loudly when it is set.
 
 ### Fixed
+
+- **A finding whose mechanism cites the region in prose is no longer
+  demoted to a weak lead** — the mechanism gate mined `path:line`
+  cites by whitespace-splitting, so a range (`config.rs:621-626`), a
+  bare filename (`config.rs:621` against the region
+  `crates/dch-telemetry/src/config.rs`), a trailing `).`, or a bare
+  line reference (`run()'s doc (5298-5300)`, `line 386`) anchored
+  nothing: across 28 dch runs every one of 602 findings was weakened
+  (419 for `mechanism-cites-no-region-line` alone, 129 of them
+  warnings and one critical) and every verdict read "Good to go" while
+  the transcript listed the defects as unverified leads. A scanner now
+  reads `path:N`, `path:N-M`/`N–M`, continuation lists (`path:N, M`),
+  parenthesised, `line`/`lines`/`at` bare references with an optional
+  `~`/`L` prefix, and `:N`, resolving a bare filename only against the
+  region file (its exact name or basename qualifies even without an
+  extension, so `Makefile:12` cites a region `build/Makefile`); a
+  bare range with no file context must lie wholly inside the region
+  span while a cited range anchors by overlapping the region, interior
+  lines included, so `a.rs:2-5` still cites a region spanning 3-4 —
+  decided by admitted intervals (one range query into the index's line
+  map, the snapshot window and the served windows), never a visit per
+  line, so a cite spanning the whole `u32` line space costs the same as
+  one spanning five lines; a digit run that runs into a word (`80x24`)
+  is not a cite, an
+  upper endpoint that overflows a line number rejects the range,
+  `L2 norm` in free prose is not a cite, a call's parenthesis is not a
+  line reference (`Rgb(40,42,54)` never anchors), and a mechanism that
+  names no line is still weakened. Repair mines the same resolved
+  cites, grounds them on the same authority as the gate and keeps a
+  literal path the diff indexes; `evidence[]` accepts `path:N-M` as
+  one cite per line (endpoints only past 64 lines) instead of counting
+  it discarded, appended after the single-line cites so a supporting
+  range listed first never changes which findings group as the same
+  issue and an added line anywhere inside the span keeps the InDiff
+  claim. Replaying the recorded dch
+  runs anchors 386 of the 428 previously demoted mechanisms — the two
+  the review pass removed were anchoring on colour tuples. Pinned by
+  `every_prose_cite_form_anchors_a_finding_to_the_region`,
+  `prose_without_a_region_line_still_fails_the_gate`,
+  `repair_fills_evidence_from_a_region_resolved_prose_cite`,
+  `a_range_evidence_entry_becomes_both_endpoints_and_is_never_discarded`
+  and `tests/mechanism_cite_regression.rs` against a recorded finding.
 
 - **A last-line `-- x` to `++ y` exchange parses at end of file** — the
   predecessor-aware swallow guard still rejected a legitimate 1:1

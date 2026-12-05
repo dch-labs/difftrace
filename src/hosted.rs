@@ -548,8 +548,7 @@ mod tests {
         let note = plan
             .resolutions
             .first()
-            .map(|resolution| resolution.note.clone())
-            .unwrap_or_default();
+            .map_or_default(|resolution| resolution.note.clone());
         assert!(
             note.contains("round 4") && !note.contains("s2"),
             "the exact-line match wins over the drifted first match: {note}"

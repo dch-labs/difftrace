@@ -20,6 +20,7 @@ use crate::config::JudgesConfig;
 use crate::contracts::{
     AspectId, CellVerdict, Cite, ClaimType, CoveragePlan, DiffSource, Finding, FindingDraft,
     JudgeReport, Region, RegionId, RegionKind, RegionReport, RegionStats, RoundState, Severity,
+    parse_line_span,
 };
 use crate::diff::DiffIndex;
 use crate::error::{DtError, JudgeId};
@@ -52,6 +53,7 @@ pub struct SweepJob {
     pub provider_lanes: Arc<Lanes>,
     pub untracked: Arc<Vec<String>>,
     pub served: Arc<std::sync::Mutex<crate::contracts::ServedReads>>,
+    pub outline_gaps: Arc<tools::OutlineGaps>,
 }
 
 pub async fn run_judge(job: SweepJob) -> Result<JudgeReport, DtError> {
@@ -83,6 +85,7 @@ pub async fn run_judge_with<C: ApiClient + 'static>(
         provider_lanes,
         untracked,
         served,
+        outline_gaps,
     } = job;
     let DiffSource::Unified(diff_text) = gateway.diff();
     DiffIndex::parse(&diff_text).map_err(|cause| absent(&spec, cause))?;
@@ -116,6 +119,7 @@ pub async fn run_judge_with<C: ApiClient + 'static>(
                 provider_lanes: Arc::clone(&provider_lanes),
                 untracked: Arc::clone(&untracked),
                 served: Arc::clone(&served),
+                outline_gaps: Arc::clone(&outline_gaps),
             },
             Arc::clone(&client),
             RegionId(idx),
@@ -204,6 +208,7 @@ struct RegionJob {
     provider_lanes: Arc<Lanes>,
     untracked: Arc<Vec<String>>,
     served: Arc<std::sync::Mutex<crate::contracts::ServedReads>>,
+    outline_gaps: Arc<tools::OutlineGaps>,
 }
 
 #[derive(Default)]
@@ -821,6 +826,7 @@ async fn attempt_region<C: ApiClient>(
         spec.max_tool_calls_per_region,
         cfg.search_tool,
         &job.served,
+        &job.outline_gaps,
     );
     let session = session_for(system, job.cfg.model_settings(&spec.profile).context_window);
     let turns_allowed = spec.max_tool_calls_per_region.saturating_add(2);
@@ -1020,6 +1026,11 @@ fn map_wire(
     })
 }
 
+// A cited range `N-M` becomes one cite per line so the claim relabel can
+// see an added line anywhere inside the span; a range longer than this
+// is a region, not lines, and keeps its endpoints.
+pub const SPAN_LINES_CAP: u32 = 64;
+
 fn build_finding(region: RegionId, aspect: &str, wire: FindingWire) -> Result<Finding, String> {
     let claim = match wire.claim.as_str() {
         "in-diff" => ClaimType::InDiff,
@@ -1030,6 +1041,7 @@ fn build_finding(region: RegionId, aspect: &str, wire: FindingWire) -> Result<Fi
     let severity: Severity = wire.severity.parse()?;
     let mut discarded_cites: usize = 0;
     let mut evidence: Vec<Cite> = Vec::new();
+    let mut ranges: Vec<Cite> = Vec::new();
     for cite in &wire.evidence {
         let Some((file, line)) = cite.rsplit_once(':') else {
             if cite.chars().any(|c: char| c.is_ascii_digit()) {
@@ -1037,18 +1049,47 @@ fn build_finding(region: RegionId, aspect: &str, wire: FindingWire) -> Result<Fi
             }
             continue;
         };
-        match line.trim().parse::<u32>() {
-            Ok(line) if !file.trim().is_empty() => evidence.push(Cite {
-                file: file.trim().to_owned(),
-                line,
+        let file = file.trim();
+        match parse_line_span(line) {
+            Some((lo, Some(hi))) if !file.is_empty() => {
+                let lines = hi.saturating_sub(lo).saturating_add(1);
+                if lines <= SPAN_LINES_CAP {
+                    for line in lo..=hi {
+                        ranges.push(Cite {
+                            file: file.to_owned(),
+                            line,
+                        });
+                    }
+                } else {
+                    ranges.push(Cite {
+                        file: file.to_owned(),
+                        line: lo,
+                    });
+                    ranges.push(Cite {
+                        file: file.to_owned(),
+                        line: hi,
+                    });
+                }
+            }
+            Some((lo, None)) if !file.is_empty() => evidence.push(Cite {
+                file: file.to_owned(),
+                line: lo,
             }),
             _ => {
-                if !file.trim().is_empty() {
+                if !file.is_empty() {
                     discarded_cites = discarded_cites.saturating_add(1);
                 }
             }
         }
     }
+    evidence.extend(ranges);
+    let mut unique: Vec<Cite> = Vec::new();
+    for cite in evidence {
+        if !unique.contains(&cite) {
+            unique.push(cite);
+        }
+    }
+    evidence = unique;
     let mut finding = Finding::new(FindingDraft {
         region,
         aspect: AspectId(aspect.to_owned()),
@@ -1093,6 +1134,10 @@ mod tests {
 
     fn test_served() -> Arc<std::sync::Mutex<crate::contracts::ServedReads>> {
         Arc::new(std::sync::Mutex::new(crate::contracts::ServedReads::new()))
+    }
+
+    fn test_gaps() -> Arc<tools::OutlineGaps> {
+        Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()))
     }
     use crate::contracts::{DiffSource, FileSnapshot, PinnedRange, RegionKind, SearchHit};
     use loopctl::testing::{MockApiClient, MockResponse};
@@ -1234,6 +1279,7 @@ mod tests {
                 provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
                 untracked: Arc::new(Vec::new()),
                 served: test_served(),
+                outline_gaps: test_gaps(),
             },
             Arc::new(client),
         )
@@ -1713,6 +1759,7 @@ mod tests {
             provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
             untracked: Arc::new(Vec::new()),
             served: test_served(),
+            outline_gaps: test_gaps(),
         };
         let (idx, outcome, stats) = judge_region(
             job,
@@ -1767,6 +1814,7 @@ mod tests {
             provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
             untracked: Arc::new(Vec::new()),
             served: test_served(),
+            outline_gaps: test_gaps(),
         };
         let stall = "Compaction made no progress at 148899 tokens: the configured compactor cannot shrink this conversation further".to_owned();
         let (idx, outcome, stats) = judge_region(
@@ -1822,6 +1870,7 @@ mod tests {
             provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
             untracked: Arc::new(Vec::new()),
             served: test_served(),
+            outline_gaps: test_gaps(),
         };
         let stall = "Compaction made no progress at 148899 tokens: the configured compactor cannot shrink this conversation further".to_owned();
         let (idx, outcome, stats) = judge_region(
@@ -1877,6 +1926,7 @@ mod tests {
             provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
             untracked: Arc::new(Vec::new()),
             served: test_served(),
+            outline_gaps: test_gaps(),
         };
         let (idx, outcome, stats) = judge_region(
             job,
@@ -1929,6 +1979,7 @@ mod tests {
             provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
             untracked: Arc::new(Vec::new()),
             served: test_served(),
+            outline_gaps: test_gaps(),
         };
         let (idx, outcome, stats) = judge_region(
             job,
@@ -1985,6 +2036,7 @@ mod tests {
             provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
             untracked: Arc::new(Vec::new()),
             served: test_served(),
+            outline_gaps: test_gaps(),
         };
         let (idx, outcome, stats) = judge_region(
             job,
@@ -2042,6 +2094,7 @@ mod tests {
                 provider_lanes: lanes_pool,
                 untracked: Arc::new(Vec::new()),
                 served: test_served(),
+                outline_gaps: test_gaps(),
             },
             Arc::new(client),
         )
@@ -2191,6 +2244,166 @@ mod tests {
     }
 
     #[test]
+    fn a_range_evidence_entry_becomes_both_endpoints_and_is_never_discarded() -> Result<(), String>
+    {
+        let wire = FindingWire {
+            title: "The guard is dropped too early".to_owned(),
+            mechanism: "the lock falls out of scope before the write".to_owned(),
+            claim: "in-diff".to_owned(),
+            severity: "warning".to_owned(),
+            evidence: vec![
+                "src/a.rs:3-4".to_owned(),
+                "src/b.rs:6–7".to_owned(),
+                "src/c.rs:9-9".to_owned(),
+                "plain prose without a colon".to_owned(),
+            ],
+            fix_hint: None,
+        };
+        let finding = build_finding(RegionId(0), "error-paths", wire)?;
+        let lines: Vec<(&str, u32)> = finding
+            .evidence
+            .iter()
+            .map(|cite| (cite.file.as_str(), cite.line))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                ("src/a.rs", 3),
+                ("src/a.rs", 4),
+                ("src/b.rs", 6),
+                ("src/b.rs", 7),
+                ("src/c.rs", 9)
+            ]
+        );
+        assert_eq!(
+            finding.discarded_cites, 0,
+            "a range is a cite, not a failed attempt"
+        );
+
+        let garbage = FindingWire {
+            title: "The guard is dropped too early".to_owned(),
+            mechanism: "the lock falls out of scope before the write".to_owned(),
+            claim: "in-diff".to_owned(),
+            severity: "warning".to_owned(),
+            evidence: vec![
+                "src/a.rs:x-y".to_owned(),
+                "src/a.rs:5-3".to_owned(),
+                "src/a.rs:3 - 4".to_owned(),
+            ],
+            fix_hint: None,
+        };
+        let finding = build_finding(RegionId(0), "error-paths", garbage)?;
+        assert_eq!(finding.evidence, Vec::new());
+        assert_eq!(
+            finding.discarded_cites, 3,
+            "a range that names no line is one failed attempt each; spaces break it"
+        );
+
+        let pathless = FindingWire {
+            title: "The guard is dropped too early".to_owned(),
+            mechanism: "the lock falls out of scope before the write".to_owned(),
+            claim: "in-diff".to_owned(),
+            severity: "warning".to_owned(),
+            evidence: vec![":3-4".to_owned()],
+            fix_hint: None,
+        };
+        let finding = build_finding(RegionId(0), "error-paths", pathless)?;
+        assert_eq!(finding.evidence, Vec::new(), "a cite needs a path");
+        assert_eq!(finding.discarded_cites, 0, "no path, no failed attempt");
+        Ok(())
+    }
+
+    #[test]
+    fn a_supporting_range_never_takes_the_identity_anchor() -> Result<(), String> {
+        let wire = FindingWire {
+            title: "The guard is dropped too early".to_owned(),
+            mechanism: "the lock falls out of scope before the write".to_owned(),
+            claim: "in-diff".to_owned(),
+            severity: "warning".to_owned(),
+            evidence: vec![
+                "src/other.rs:9-12".to_owned(),
+                "src/a.rs:3".to_owned(),
+                "src/b.rs:6-6".to_owned(),
+            ],
+            fix_hint: None,
+        };
+        let finding = build_finding(RegionId(0), "error-paths", wire)?;
+        let lines: Vec<(&str, u32)> = finding
+            .evidence
+            .iter()
+            .map(|cite| (cite.file.as_str(), cite.line))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                ("src/a.rs", 3),
+                ("src/other.rs", 9),
+                ("src/other.rs", 10),
+                ("src/other.rs", 11),
+                ("src/other.rs", 12),
+                ("src/b.rs", 6)
+            ],
+            "single-line cites keep the judge's order; range lines follow"
+        );
+        assert_eq!(
+            finding.evidence.first().map(|cite| cite.line),
+            Some(3),
+            "the first entry stays the location same_identity groups by"
+        );
+        assert_eq!(finding.discarded_cites, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_cited_range_becomes_one_cite_per_line_up_to_the_cap() -> Result<(), String> {
+        let wire = FindingWire {
+            title: "The guard is dropped too early".to_owned(),
+            mechanism: "the lock falls out of scope before the write".to_owned(),
+            claim: "in-diff".to_owned(),
+            severity: "warning".to_owned(),
+            evidence: vec![
+                "src/a.rs:2-5".to_owned(),
+                "src/b.rs:1-64".to_owned(),
+                "src/c.rs:1-65".to_owned(),
+                "src/d.rs:3-9".to_owned(),
+                "src/d.rs:5".to_owned(),
+            ],
+            fix_hint: None,
+        };
+        let finding = build_finding(RegionId(0), "error-paths", wire)?;
+        let of = |file: &str| -> Vec<u32> {
+            finding
+                .evidence
+                .iter()
+                .filter(|cite| cite.file == file)
+                .map(|cite| cite.line)
+                .collect()
+        };
+        assert_eq!(
+            of("src/a.rs"),
+            vec![2, 3, 4, 5],
+            "a short range is every line"
+        );
+        assert_eq!(
+            of("src/b.rs").len(),
+            64,
+            "a range at the cap still expands to every line"
+        );
+        assert_eq!(
+            of("src/c.rs"),
+            vec![1, 65],
+            "a range past the cap keeps its endpoints"
+        );
+        assert_eq!(
+            of("src/d.rs"),
+            vec![5, 3, 4, 6, 7, 8, 9],
+            "a single-line cite inside an expanded range is listed once, ahead of the range lines"
+        );
+        assert_eq!(finding.discarded_cites, 0);
+        Ok(())
+    }
+
+    #[test]
     fn a_windows_cite_parses_at_the_last_colon_and_unparseable_candidates_are_counted()
     -> Result<(), Box<dyn std::error::Error>> {
         let wire = FindingWire {
@@ -2243,12 +2456,13 @@ mod tests {
                 provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
                 untracked: Arc::new(Vec::new()),
                 served: test_served(),
+                outline_gaps: test_gaps(),
             },
             Arc::new(client),
         )
         .await?;
         let waited = started.elapsed();
-        assert!(report.failed.is_empty());
+        assert_eq!(report.failed, Vec::new());
         assert!(
             waited >= Duration::from_millis(900),
             "the first attempt waited out the host cooldown, not just a retry: {waited:?}"
@@ -2335,6 +2549,7 @@ mod tests {
                 provider_lanes: Arc::new(ratelimit::Lanes::new(64, 8)),
                 untracked: Arc::new(Vec::new()),
                 served: test_served(),
+                outline_gaps: test_gaps(),
             },
             Arc::new(client),
         )

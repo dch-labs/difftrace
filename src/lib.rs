@@ -55,8 +55,7 @@ mod tests {
                     if !opens {
                         missing.push(
                             path.strip_prefix(env!("CARGO_MANIFEST_DIR"))
-                                .map(|p| p.display().to_string())
-                                .unwrap_or_default(),
+                                .map_or_default(|p| p.display().to_string()),
                         );
                     }
                 }
@@ -149,8 +148,7 @@ mod tests {
                     if flagged {
                         offenders.push(
                             path.strip_prefix(env!("CARGO_MANIFEST_DIR"))
-                                .map(|p| p.display().to_string())
-                                .unwrap_or_default(),
+                                .map_or_default(|p| p.display().to_string()),
                         );
                     }
                 }

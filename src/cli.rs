@@ -561,20 +561,18 @@ fn report_order_key(path: &Path) -> (u64, u32) {
 fn newest_report(home: &Path, checkout: &str) -> Result<(PathBuf, RoundVerdict), DtError> {
     let reviews = home.join(".difftrace").join("reviews");
     let prefix = format!("{}-", state::file::sanitize_label(checkout));
-    let mut reports: Vec<PathBuf> = std::fs::read_dir(&reviews)
-        .map(|entries| {
-            entries
-                .filter_map(std::result::Result::ok)
-                .map(|entry| entry.path())
-                .filter(|path| {
-                    path.file_name().is_some_and(|name| {
-                        let name = name.to_string_lossy();
-                        name.starts_with(&prefix) && name.ends_with(".report.json")
-                    })
+    let mut reports: Vec<PathBuf> = std::fs::read_dir(&reviews).map_or_default(|entries| {
+        entries
+            .filter_map(std::result::Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name().is_some_and(|name| {
+                    let name = name.to_string_lossy();
+                    name.starts_with(&prefix) && name.ends_with(".report.json")
                 })
-                .collect()
-        })
-        .unwrap_or_default();
+            })
+            .collect()
+    });
     reports.sort_by_key(|path| report_order_key(path));
     let Some(newest) = reports.pop() else {
         return Err(DtError::Config(format!(
@@ -1305,11 +1303,7 @@ mod tests {
             pr: Some(7),
             ..ReviewArgs::default()
         };
-        let message = both
-            .validate()
-            .err()
-            .map(|err| err.to_string())
-            .unwrap_or_default();
+        let message = both.validate().err().map_or_default(|err| err.to_string());
         assert!(
             message.contains("merge-base(<base>, HEAD)") && !message.contains("origin/<base>.."),
             "the error states the real local-ref semantics and promises no origin fallback: {message}"
@@ -1348,8 +1342,7 @@ mod tests {
         let message = hosted_without_actor
             .validate()
             .err()
-            .map(|err| err.to_string())
-            .unwrap_or_default();
+            .map_or_default(|err| err.to_string());
         assert!(
             message.contains("--actor"),
             "a hosted review names the comment author to authorize: {message}"
@@ -1500,7 +1493,7 @@ mod tests {
             ..ReviewArgs::default()
         });
         let outcome = dispatch_at(&command, &env_of(&[]), &dir, &home, &mut FailingSink);
-        let cause = outcome.err().map(|err| err.to_string()).unwrap_or_default();
+        let cause = outcome.err().map_or_default(|err| err.to_string());
         assert!(
             cause.contains("report sink failed"),
             "a dead sink is an infrastructure failure, not a verdict: {cause}"
@@ -1991,7 +1984,7 @@ mod tests {
             "a bare clear empties the set and reopens every orphan: {text}"
         );
         let state = file::load(&state_path, &checkout)?;
-        assert!(state.suppressions.is_empty());
+        assert_eq!(state.suppressions, Vec::new());
         assert!(
             state
                 .issues
@@ -2154,8 +2147,7 @@ mod tests {
     fn a_parse_failure_renders_as_a_labeled_usage_error() {
         let line = Cli::try_parse_from(["difftrace", "review", "--nonsense"])
             .err()
-            .map(|err| usage_error_line(&err))
-            .unwrap_or_default();
+            .map_or_default(|err| usage_error_line(&err));
         assert!(
             line.starts_with("difftrace: usage error:"),
             "the label separates a typo from a broken environment: {line}"

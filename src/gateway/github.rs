@@ -373,6 +373,12 @@ impl PrGateway for GitHubGateway {
     fn search_at_head(&self, pattern: &str, cap: usize) -> Result<Vec<SearchHit>, DtError> {
         self.reads.search_at_head(pattern, cap)
     }
+    fn read_file_at_base(&self, path: &str) -> Result<FileSnapshot, DtError> {
+        self.reads.read_file_at_base(path)
+    }
+    fn search_at_base(&self, pattern: &str, cap: usize) -> Result<Vec<SearchHit>, DtError> {
+        self.reads.search_at_base(pattern, cap)
+    }
     fn untracked_files(&self) -> Result<Vec<String>, DtError> {
         self.reads.untracked_files()
     }
@@ -837,7 +843,7 @@ mod tests {
                 "nodes": [], "pageInfo": { "hasNextPage": true, "endCursor": "CURSOR_1" } } } } }"#,
         )?;
         let (threads, next) = own_threads_page(page, "difftrace");
-        assert!(threads.is_empty());
+        assert_eq!(threads, Vec::new());
         assert_eq!(next, Some("CURSOR_1".to_owned()));
         let truncated: ThreadsWire = serde_json::from_str(
             r#"{ "repository": { "pullRequest": { "reviewThreads": {

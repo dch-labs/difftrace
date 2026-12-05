@@ -51,7 +51,7 @@ impl WorkspaceMap {
         let manifest_path = root_dir.join("Cargo.toml");
         let manifest = read_manifest(&manifest_path)?;
         let mut members = Vec::new();
-        for entry in manifest.workspace.map(|ws| ws.members).unwrap_or_default() {
+        for entry in manifest.workspace.map_or_default(|ws| ws.members) {
             for dir in expand_member(root_dir, &entry)? {
                 let member = read_manifest(&root_dir.join(&dir).join("Cargo.toml"))?;
                 if let Some(package) = member.package {
@@ -219,7 +219,7 @@ mod tests {
     fn a_virtual_workspace_maps_unknown_paths_to_nothing() {
         let map = WorkspaceMap::new(None, vec![("crates/one".to_owned(), "one".to_owned())]);
         let paths = vec!["docs/guide.md".to_owned()];
-        assert!(map.crates_for_paths(&paths).is_empty());
+        assert_eq!(map.crates_for_paths(&paths), Vec::<String>::new());
         let rust_paths = vec!["crates/one/src/lib.rs".to_owned()];
         assert_eq!(map.crates_for_paths(&rust_paths), vec!["one"]);
     }
