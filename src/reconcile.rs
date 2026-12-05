@@ -1518,6 +1518,51 @@ mod tests {
             verdict.blocking_count() == 0,
             "pre-existing debt never blocks the round"
         );
+
+        let warning = FindingDraft {
+            region: RegionId(0),
+            aspect: AspectId("error-paths".to_owned()),
+            title: "Doc example pins loopctl 0.3 while the manifest bumps".to_owned(),
+            mechanism: "src/a.rs:5 pins `loopctl =0.3` and the bump never touches it".to_owned(),
+            claim: ClaimType::InDiff,
+            evidence: vec![Cite {
+                file: "src/a.rs".to_owned(),
+                line: 5,
+            }],
+            severity: Severity::Warning,
+            fix_hint: None,
+        };
+        let warning = Finding::new(warning);
+        let confirmed = [
+            report("zai:glm-5.3", vec![defect(&warning)]),
+            report("zai:glm-5.4", vec![defect(&warning)]),
+        ];
+        let verdict = reconcile(
+            &confirmed,
+            &wide,
+            &state(),
+            &OracleResults::default(),
+            &AspectRegistry::new(),
+            &authority,
+            &["zai:glm-5.3".to_owned(), "zai:glm-5.4".to_owned()],
+            &crate::contracts::ToolEvidence::default(),
+        );
+        let entry = verdict.confirmed.first().ok_or("two votes confirm it")?;
+        assert_eq!(
+            entry.finding.claim,
+            ClaimType::AdjacentPreexisting,
+            "the relabel survives the quorum"
+        );
+        assert_eq!(
+            entry.severity,
+            Severity::Warning,
+            "at a severity that would block in-diff"
+        );
+        assert!(
+            verdict.blocking_count() == 0,
+            "a confirmed pre-existing finding surfaces and never blocks: {:?}",
+            verdict.confirmed
+        );
         let second = Finding::new(FindingDraft {
             region: RegionId(0),
             aspect: AspectId("error-paths".to_owned()),

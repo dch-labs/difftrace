@@ -452,7 +452,10 @@ impl RoundVerdict {
         let confirmed = self
             .confirmed
             .iter()
-            .filter(|entry| entry.severity >= Severity::Warning)
+            .filter(|entry| {
+                entry.severity >= Severity::Warning
+                    && entry.finding.claim != ClaimType::AdjacentPreexisting
+            })
             .count();
         let tools = self
             .tool_findings

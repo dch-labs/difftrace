@@ -186,6 +186,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A confirmed `adjacent-preexisting` finding never blocks the round**
+  — `blocking_count` counted every confirmed finding at `Warning` or
+  above regardless of claim, so a finding relabelled as pre-existing
+  debt (evidence on unchanged lines only) blocked once a quorum
+  confirmed it, contradicting the rule that entry was written under.
+  Confirmed entries whose claim is `AdjacentPreexisting` are now
+  excluded from the count; `in-diff` warnings still count, tool
+  findings are unchanged. The repaired-candidate path shares the rule
+  through the same count. Pinned by the confirmed half of
+  `a_pre_existing_snippet_cited_on_an_unchanged_line_is_adjacent`.
+
 - **A repaired title no longer parks a valid finding** — a finding
   dropped only for a title over 80 characters used to be repaired and
   then recorded as a `needs-repair` weak lead even when the repaired
