@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::aspects::AspectRegistry;
 use crate::contracts::{
     CellVerdict, CiteAuthority, ClaimType, CoveragePlan, CoverageSummary, DropReason, Dropped,
-    FileCoverage, Finding, FindingDraft, FindingFailure, JudgeReport, OracleResults, OracleVerdict,
-    Reconciled, RegionStats, RoundState, RoundVerdict, Severity, ToolEvidence, WeakLead,
-    repaired_title, validate_finding,
+    FileCoverage, Finding, FindingFailure, JudgeReport, OracleResults, OracleVerdict, Reconciled,
+    RegionStats, RoundState, RoundVerdict, Severity, ToolEvidence, WeakLead, repaired_title,
+    validate_finding,
 };
 use crate::error::JudgeId;
 use crate::identity::{same_spot, titles_overlap_enough};
@@ -46,9 +46,18 @@ fn repair_cites(
     })
 }
 
+fn with_normalized_claim(mut finding: Finding, authority: &CiteAuthority<'_>) -> Finding {
+    if finding.claim == ClaimType::InDiff && authority.index.cites_no_added_line(&finding.evidence)
+    {
+        finding.claim = ClaimType::AdjacentPreexisting;
+    }
+    finding
+}
+
 fn repair_title(finding: &Finding) -> Option<Finding> {
     let title = repaired_title(finding)?;
-    Some(Finding::new(FindingDraft {
+    Some(Finding {
+        id: finding.id.clone(),
         region: finding.region,
         aspect: finding.aspect.clone(),
         title,
@@ -57,13 +66,15 @@ fn repair_title(finding: &Finding) -> Option<Finding> {
         evidence: finding.evidence.clone(),
         severity: finding.severity,
         fix_hint: finding.fix_hint.clone(),
-    }))
+        discarded_cites: finding.discarded_cites,
+    })
 }
 
 struct Candidate {
     judge: JudgeId,
     profile: JudgeId,
     finding: Finding,
+    identity_title: String,
 }
 
 #[must_use]
@@ -204,11 +215,18 @@ pub fn reconcile(
         };
         let votes = distinct_judges(&group);
         let families = distinct_families(&group);
+        let mut finding = first.finding.clone();
+        if group
+            .iter()
+            .any(|candidate| candidate.finding.claim == ClaimType::InDiff)
+        {
+            finding.claim = ClaimType::InDiff;
+        }
         let entry = Reconciled {
             families,
             votes,
             severity: group_severity(&group, aspects),
-            finding: first.finding.clone(),
+            finding,
         };
         let fired = state.suppressions.iter().any(|rule| {
             group
@@ -295,19 +313,12 @@ fn sort_finding(
     dropped: &mut Vec<Dropped>,
 ) {
     match validate_finding(finding, region, authority, aspects) {
-        Ok(()) => {
-            let mut finding = finding.clone();
-            if finding.claim == ClaimType::InDiff
-                && authority.index.cites_no_added_line(&finding.evidence)
-            {
-                finding.claim = ClaimType::AdjacentPreexisting;
-            }
-            candidates.push(Candidate {
-                judge: judge.to_owned(),
-                profile: judge_profile(judge),
-                finding,
-            });
-        }
+        Ok(()) => candidates.push(Candidate {
+            judge: judge.to_owned(),
+            profile: judge_profile(judge),
+            finding: with_normalized_claim(finding.clone(), authority),
+            identity_title: finding.title.clone(),
+        }),
         Err(FindingFailure::Weaken(reason)) => {
             let finding =
                 repair_cites(finding, region, authority).unwrap_or_else(|| finding.clone());
@@ -326,20 +337,36 @@ fn sort_finding(
                 None
             };
             match repaired {
-                Some(repaired) => {
-                    let reason = match validate_finding(&repaired, region, authority, aspects) {
-                        Ok(()) => DropReason::NeedsRepair,
-                        Err(FindingFailure::Weaken(remaining)) => remaining,
-                        Err(FindingFailure::Drop(_)) => reason,
-                    };
-                    weak.push(WeakLead {
+                Some(repaired) => match validate_finding(&repaired, region, authority, aspects) {
+                    Ok(()) => {
+                        let identity_title =
+                            if crate::identity::title_tokens(&finding.title).is_empty() {
+                                repaired.title.clone()
+                            } else {
+                                finding.title.clone()
+                            };
+                        candidates.push(Candidate {
+                            judge: judge.to_owned(),
+                            profile: judge_profile(judge),
+                            finding: with_normalized_claim(repaired, authority),
+                            identity_title,
+                        });
+                    }
+                    Err(FindingFailure::Weaken(remaining)) => weak.push(WeakLead {
+                        judge: judge.to_owned(),
+                        finding: repaired,
+                        reason: remaining,
+                        repaired: Some(finding.title.clone()),
+                        also_at: Vec::new(),
+                    }),
+                    Err(FindingFailure::Drop(_)) => weak.push(WeakLead {
                         judge: judge.to_owned(),
                         finding: repaired,
                         reason,
                         repaired: Some(finding.title.clone()),
                         also_at: Vec::new(),
-                    });
-                }
+                    }),
+                },
                 None => dropped.push(Dropped {
                     judge: judge.to_owned(),
                     finding: finding.clone(),
@@ -353,11 +380,9 @@ fn sort_finding(
 fn group_candidates(candidates: &[Candidate]) -> Vec<Vec<&Candidate>> {
     let mut groups: Vec<Vec<&Candidate>> = Vec::new();
     for candidate in candidates {
-        let target = groups.iter_mut().find(|group| {
-            group
-                .iter()
-                .any(|member| same_identity(&member.finding, &candidate.finding))
-        });
+        let target = groups
+            .iter_mut()
+            .find(|group| group.iter().any(|member| same_identity(member, candidate)));
         match target {
             Some(group) => group.push(candidate),
             None => groups.push(vec![candidate]),
@@ -369,18 +394,21 @@ fn group_candidates(candidates: &[Candidate]) -> Vec<Vec<&Candidate>> {
     groups
 }
 
-fn same_identity(a: &Finding, b: &Finding) -> bool {
-    match (a.evidence.first(), b.evidence.first()) {
+fn same_identity(a: &Candidate, b: &Candidate) -> bool {
+    match (a.finding.evidence.first(), b.finding.evidence.first()) {
         (Some(left), Some(right)) => {
             left.file == right.file
                 && same_spot(
                     u64::from(left.line),
-                    &a.title,
+                    &a.identity_title,
                     u64::from(right.line),
-                    &b.title,
+                    &b.identity_title,
                 )
         }
-        (None, None) => a.region == b.region && titles_overlap_enough(&a.title, &b.title),
+        (None, None) => {
+            a.finding.region == b.finding.region
+                && titles_overlap_enough(&a.identity_title, &b.identity_title)
+        }
         _ => false,
     }
 }
@@ -1038,6 +1066,339 @@ mod tests {
     }
 
     #[test]
+    fn a_title_repaired_to_a_valid_finding_is_a_candidate_not_a_lead()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mechanism = "the walk reaches src/a.rs:3 and the guard fails".to_owned();
+        let finding = Finding::new(FindingDraft {
+            region: RegionId(0),
+            aspect: AspectId("error-paths".to_owned()),
+            title: "the guard is released before the walk reaches the lock and the read that follows observes a torn value across every caller".to_owned(),
+            mechanism: mechanism.clone(),
+            claim: ClaimType::InDiff,
+            evidence: vec![Cite {
+                file: "src/a.rs".to_owned(),
+                line: 3,
+            }],
+            severity: Severity::Warning,
+            fix_hint: None,
+        });
+        assert!(
+            finding.title.chars().count() > 80,
+            "the fixture title is over the cap"
+        );
+        let reports = [
+            report("zai:glm-5.3", vec![defect(&finding)]),
+            report("zai:glm-5.4", vec![defect(&finding)]),
+        ];
+        let verdict = drive(
+            &reports,
+            &["zai:glm-5.3", "zai:glm-5.4"],
+            &state(),
+            &OracleResults::default(),
+            &[],
+        )?;
+        assert!(
+            verdict.weak.is_empty() && verdict.dropped.is_empty(),
+            "a cosmetic title never parks or destroys a valid finding: {:?} {:?}",
+            verdict.weak,
+            verdict.dropped
+        );
+        let entry = verdict
+            .confirmed
+            .first()
+            .ok_or("the repaired finding is a candidate")?;
+        assert!(
+            entry.finding.title.chars().count() <= 80,
+            "the repaired title fits the schema: {:?}",
+            entry.finding.title
+        );
+        assert_eq!(entry.finding.mechanism, mechanism);
+        assert_eq!(entry.finding.severity, Severity::Warning);
+        assert_eq!(entry.finding.claim, ClaimType::InDiff);
+        assert_eq!(
+            verdict.blocking_count(),
+            1,
+            "two repaired votes confirm, and a warning confirmation blocks"
+        );
+        Ok(())
+    }
+
+    fn long_title_finding(evidence_line: u32, claim: ClaimType) -> Finding {
+        Finding::new(FindingDraft {
+            region: RegionId(0),
+            aspect: AspectId("error-paths".to_owned()),
+            title: "the guard is released before the walk reaches the lock and the read that follows observes a torn value across every caller"
+                .to_owned(),
+            mechanism: "the walk reaches src/a.rs:3 and the guard fails".to_owned(),
+            claim,
+            evidence: vec![Cite {
+                file: "src/a.rs".to_owned(),
+                line: evidence_line,
+            }],
+            severity: Severity::Warning,
+            fix_hint: None,
+        })
+    }
+
+    #[test]
+    fn a_repaired_candidate_is_narrowed_to_adjacent_preexisting_on_unchanged_lines()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let finding = long_title_finding(2, ClaimType::InDiff);
+        let reports = [report("zai:glm-5.3", vec![defect(&finding)])];
+        let verdict = drive(
+            &reports,
+            &["zai:glm-5.3"],
+            &state(),
+            &OracleResults::default(),
+            &[],
+        )?;
+        assert!(verdict.weak.is_empty(), "{:?}", verdict.weak);
+        assert_eq!(
+            verdict.solo.first().map(|entry| entry.finding.claim),
+            Some(ClaimType::AdjacentPreexisting),
+            "evidence on a context line only is pre-existing, repaired or not"
+        );
+        let added = long_title_finding(3, ClaimType::InDiff);
+        let reports = [report("zai:glm-5.3", vec![defect(&added)])];
+        let verdict = drive(
+            &reports,
+            &["zai:glm-5.3"],
+            &state(),
+            &OracleResults::default(),
+            &[],
+        )?;
+        assert_eq!(
+            verdict.solo.first().map(|entry| entry.finding.claim),
+            Some(ClaimType::InDiff),
+            "evidence on an added line stays in-diff"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_oracle_confirmation_on_the_pre_repair_id_promotes_the_repaired_candidate()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let finding = long_title_finding(3, ClaimType::InDiff);
+        let oracle = OracleResults {
+            verdicts: BTreeMap::from([(finding.id.clone(), OracleVerdict::Confirmed)]),
+        };
+        let reports = [report("zai:glm-5.3", vec![defect(&finding)])];
+        let verdict = drive(&reports, &["zai:glm-5.3"], &state(), &oracle, &[])?;
+        assert!(verdict.solo.is_empty(), "{:?}", verdict.solo);
+        let entry = verdict.confirmed.first().ok_or("the oracle promotes it")?;
+        assert_eq!(
+            entry.finding.id, finding.id,
+            "the repaired candidate keeps the id the oracle ruled on"
+        );
+        assert!(
+            entry.finding.title.chars().count() <= 80,
+            "under its repaired title: {:?}",
+            entry.finding.title
+        );
+        Ok(())
+    }
+
+    fn wide_plan() -> CoveragePlan {
+        let mut wide = plan();
+        if let Some(first) = wide.regions.first_mut() {
+            first.end = 6;
+        }
+        wide
+    }
+
+    fn anchored_at_five(title: &str, mechanism: &str, evidence: Vec<u32>) -> Finding {
+        Finding::new(FindingDraft {
+            region: RegionId(0),
+            aspect: AspectId("error-paths".to_owned()),
+            title: title.to_owned(),
+            mechanism: mechanism.to_owned(),
+            claim: ClaimType::InDiff,
+            evidence: evidence
+                .into_iter()
+                .map(|line| Cite {
+                    file: "src/a.rs".to_owned(),
+                    line,
+                })
+                .collect(),
+            severity: Severity::Warning,
+            fix_hint: None,
+        })
+    }
+
+    #[test]
+    fn a_group_confirms_as_in_diff_when_any_member_cited_an_added_line()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let index = DiffIndex::parse(DIFF)?;
+        let authority = CiteAuthority {
+            index: &index,
+            snapshots: &BTreeMap::new(),
+            served: &SERVED,
+        };
+        let title = "Doc example pins loopctl 0.3 while the manifest bumps";
+        let mechanism = "src/a.rs:5 pins `loopctl =0.3` and line 3 bumps it";
+        let adjacent_only = anchored_at_five(title, mechanism, vec![5]);
+        let with_added = anchored_at_five(title, mechanism, vec![5, 3]);
+        assert!(
+            adjacent_only.id == with_added.id,
+            "the fixture describes one defect"
+        );
+        let reports = [
+            report("zai:glm-5.3", vec![defect(&adjacent_only)]),
+            report("zai:glm-5.4", vec![defect(&with_added)]),
+        ];
+        let verdict = reconcile(
+            &reports,
+            &wide_plan(),
+            &state(),
+            &OracleResults::default(),
+            &AspectRegistry::new(),
+            &authority,
+            &["zai:glm-5.3".to_owned(), "zai:glm-5.4".to_owned()],
+            &crate::contracts::ToolEvidence::default(),
+        );
+        let entry = verdict.confirmed.first().ok_or("two votes confirm it")?;
+        assert_eq!(
+            entry.finding.claim,
+            ClaimType::InDiff,
+            "the member that cited an added line carries the group's claim"
+        );
+        assert_eq!(
+            verdict.blocking_count(),
+            1,
+            "a warning about the branch's own lines blocks"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn repaired_titles_do_not_merge_distinct_defects_at_the_same_line()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let index = DiffIndex::parse(DIFF)?;
+        let authority = CiteAuthority {
+            index: &index,
+            snapshots: &BTreeMap::new(),
+            served: &SERVED,
+        };
+        let retry = anchored_at_five(
+            "Off-by-one in retry counter skips final attempt whenever stream closes between two reads",
+            "The retry loop reads its counter before incrementing it at src/a.rs:5",
+            vec![5],
+        );
+        let socket = anchored_at_five(
+            "Socket read blocks forever without a timeout bounding each wait on silent peers",
+            "The socket read at src/a.rs:5 blocks with no timeout bound",
+            vec![5],
+        );
+        assert!(
+            !crate::identity::shares_any_token(&retry.title, &socket.title),
+            "the fixture's raw titles are disjoint"
+        );
+        let reports = [
+            report("zai:glm-5.3", vec![defect(&retry)]),
+            report("zai:glm-5.4", vec![defect(&socket)]),
+        ];
+        let verdict = reconcile(
+            &reports,
+            &wide_plan(),
+            &state(),
+            &OracleResults::default(),
+            &AspectRegistry::new(),
+            &authority,
+            &["zai:glm-5.3".to_owned(), "zai:glm-5.4".to_owned()],
+            &crate::contracts::ToolEvidence::default(),
+        );
+        assert!(
+            verdict.confirmed.is_empty(),
+            "two different defects stay two findings even though their repaired titles share words: {:?}",
+            verdict.confirmed
+        );
+        assert_eq!(verdict.solo.len(), 2, "{:?}", verdict.solo);
+        assert!(
+            verdict
+                .solo
+                .iter()
+                .all(|entry| entry.finding.title.chars().count() <= 80),
+            "each still carries its repaired title"
+        );
+
+        let same = anchored_at_five(
+            "Retry counter off-by-one skips the final attempt whenever the stream closes between reads",
+            "The retry loop reads its counter before incrementing it at src/a.rs:5",
+            vec![5],
+        );
+        let reports = [
+            report("zai:glm-5.3", vec![defect(&retry)]),
+            report("zai:glm-5.4", vec![defect(&same)]),
+        ];
+        let verdict = reconcile(
+            &reports,
+            &wide_plan(),
+            &state(),
+            &OracleResults::default(),
+            &AspectRegistry::new(),
+            &authority,
+            &["zai:glm-5.3".to_owned(), "zai:glm-5.4".to_owned()],
+            &crate::contracts::ToolEvidence::default(),
+        );
+        assert_eq!(
+            verdict.confirmed.len(),
+            1,
+            "the same defect reported twice still merges on its original wording"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_blank_title_groups_by_its_repaired_title() -> Result<(), Box<dyn std::error::Error>> {
+        let index = DiffIndex::parse(DIFF)?;
+        let authority = CiteAuthority {
+            index: &index,
+            snapshots: &BTreeMap::new(),
+            served: &SERVED,
+        };
+        let blank = anchored_at_five(
+            "   ",
+            "The retry loop reads its counter before incrementing it at src/a.rs:5",
+            vec![5],
+        );
+        let same = anchored_at_five(
+            " ",
+            "The retry loop reads its counter before incrementing it at src/a.rs:5",
+            vec![5],
+        );
+        let reports = [
+            report("zai:glm-5.3", vec![defect(&blank)]),
+            report("zai:glm-5.4", vec![defect(&same)]),
+        ];
+        let verdict = reconcile(
+            &reports,
+            &wide_plan(),
+            &state(),
+            &OracleResults::default(),
+            &AspectRegistry::new(),
+            &authority,
+            &["zai:glm-5.3".to_owned(), "zai:glm-5.4".to_owned()],
+            &crate::contracts::ToolEvidence::default(),
+        );
+        assert!(
+            verdict.dropped.is_empty() && verdict.weak.is_empty(),
+            "blank titles are repaired and promoted, never dropped: {:?} {:?}",
+            verdict.dropped,
+            verdict.weak
+        );
+        let entry = verdict
+            .confirmed
+            .first()
+            .ok_or("two blank-title votes confirm")?;
+        assert!(
+            entry.finding.title.starts_with("The retry loop"),
+            "under the repaired title: {:?}",
+            entry.finding.title
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_malformed_title_is_repaired_from_the_mechanism_not_dropped()
     -> Result<(), Box<dyn std::error::Error>> {
         let index = DiffIndex::parse(DIFF)?;
@@ -1375,6 +1736,51 @@ mod tests {
         assert!(
             verdict.blocking_count() == 0,
             "pre-existing debt never blocks the round"
+        );
+
+        let warning = FindingDraft {
+            region: RegionId(0),
+            aspect: AspectId("error-paths".to_owned()),
+            title: "Doc example pins loopctl 0.3 while the manifest bumps".to_owned(),
+            mechanism: "src/a.rs:5 pins `loopctl =0.3` and the bump never touches it".to_owned(),
+            claim: ClaimType::InDiff,
+            evidence: vec![Cite {
+                file: "src/a.rs".to_owned(),
+                line: 5,
+            }],
+            severity: Severity::Warning,
+            fix_hint: None,
+        };
+        let warning = Finding::new(warning);
+        let confirmed = [
+            report("zai:glm-5.3", vec![defect(&warning)]),
+            report("zai:glm-5.4", vec![defect(&warning)]),
+        ];
+        let verdict = reconcile(
+            &confirmed,
+            &wide,
+            &state(),
+            &OracleResults::default(),
+            &AspectRegistry::new(),
+            &authority,
+            &["zai:glm-5.3".to_owned(), "zai:glm-5.4".to_owned()],
+            &crate::contracts::ToolEvidence::default(),
+        );
+        let entry = verdict.confirmed.first().ok_or("two votes confirm it")?;
+        assert_eq!(
+            entry.finding.claim,
+            ClaimType::AdjacentPreexisting,
+            "the relabel survives the quorum"
+        );
+        assert_eq!(
+            entry.severity,
+            Severity::Warning,
+            "at a severity that would block in-diff"
+        );
+        assert!(
+            verdict.blocking_count() == 0,
+            "a confirmed pre-existing finding surfaces and never blocks: {:?}",
+            verdict.confirmed
         );
         let second = Finding::new(FindingDraft {
             region: RegionId(0),

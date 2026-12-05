@@ -186,6 +186,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A confirmed `adjacent-preexisting` finding never blocks the round**
+  — `blocking_count` counted every confirmed finding at `Warning` or
+  above regardless of claim, so a finding relabelled as pre-existing
+  debt (evidence on unchanged lines only) blocked once a quorum
+  confirmed it, contradicting the rule that entry was written under.
+  Confirmed entries whose claim is `AdjacentPreexisting` are now
+  excluded from the count; `in-diff` warnings still count, tool
+  findings are unchanged. The repaired-candidate path shares the rule
+  through the same count, and a confirmed group takes the claim `InDiff`
+  whenever any of its members cited an added line, so one unchanged-only
+  vote never relabels a branch-caused defect as pre-existing debt.
+  Pinned by the confirmed half of
+  `a_pre_existing_snippet_cited_on_an_unchanged_line_is_adjacent` and by
+  `a_group_confirms_as_in_diff_when_any_member_cited_an_added_line`.
+
+- **A repaired title no longer parks a valid finding** — a finding
+  dropped only for a title over 80 characters used to be repaired and
+  then recorded as a `needs-repair` weak lead even when the repaired
+  finding validated, so a correct warning with a long title never
+  reached quorum or the verdict (one loopctl run lost eight such leads,
+  all about one real defect). The repaired finding is now a candidate
+  like any other: it groups, confirms and blocks on its severity, its
+  claim is narrowed to `AdjacentPreexisting` on unchanged-line evidence
+  exactly as a direct candidate's would be, and it keeps the id it had
+  before the repair, so an oracle confirmation or a standing issue keyed
+  by that id still applies to it, and it groups with other reports on
+  the title the judge wrote — the repaired title serves display and
+  validation only, so two different defects whose mechanisms share
+  words stay two findings, while a blank title, which has no wording to
+  group on, groups by its repaired title; a repair that still fails
+  validation stays a weak lead naming the remaining reason. Pinned by
+  `a_title_repaired_to_a_valid_finding_is_a_candidate_not_a_lead`,
+  `repaired_titles_do_not_merge_distinct_defects_at_the_same_line`,
+  `a_blank_title_groups_by_its_repaired_title`,
+  `a_repaired_candidate_is_narrowed_to_adjacent_preexisting_on_unchanged_lines`,
+  `an_oracle_confirmation_on_the_pre_repair_id_promotes_the_repaired_candidate`
+  and the unchanged
+  `a_malformed_title_is_repaired_from_the_mechanism_not_dropped`.
+
 - **A finding whose mechanism cites the region in prose is no longer
   demoted to a weak lead** — the mechanism gate mined `path:line`
   cites by whitespace-splitting, so a range (`config.rs:621-626`), a
