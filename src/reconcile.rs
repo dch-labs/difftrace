@@ -74,6 +74,7 @@ struct Candidate {
     judge: JudgeId,
     profile: JudgeId,
     finding: Finding,
+    identity_title: String,
 }
 
 #[must_use]
@@ -214,11 +215,18 @@ pub fn reconcile(
         };
         let votes = distinct_judges(&group);
         let families = distinct_families(&group);
+        let mut finding = first.finding.clone();
+        if group
+            .iter()
+            .any(|candidate| candidate.finding.claim == ClaimType::InDiff)
+        {
+            finding.claim = ClaimType::InDiff;
+        }
         let entry = Reconciled {
             families,
             votes,
             severity: group_severity(&group, aspects),
-            finding: first.finding.clone(),
+            finding,
         };
         let fired = state.suppressions.iter().any(|rule| {
             group
@@ -309,6 +317,7 @@ fn sort_finding(
             judge: judge.to_owned(),
             profile: judge_profile(judge),
             finding: with_normalized_claim(finding.clone(), authority),
+            identity_title: finding.title.clone(),
         }),
         Err(FindingFailure::Weaken(reason)) => {
             let finding =
@@ -333,6 +342,7 @@ fn sort_finding(
                         judge: judge.to_owned(),
                         profile: judge_profile(judge),
                         finding: with_normalized_claim(repaired, authority),
+                        identity_title: finding.title.clone(),
                     }),
                     Err(FindingFailure::Weaken(remaining)) => weak.push(WeakLead {
                         judge: judge.to_owned(),
@@ -362,11 +372,9 @@ fn sort_finding(
 fn group_candidates(candidates: &[Candidate]) -> Vec<Vec<&Candidate>> {
     let mut groups: Vec<Vec<&Candidate>> = Vec::new();
     for candidate in candidates {
-        let target = groups.iter_mut().find(|group| {
-            group
-                .iter()
-                .any(|member| same_identity(&member.finding, &candidate.finding))
-        });
+        let target = groups
+            .iter_mut()
+            .find(|group| group.iter().any(|member| same_identity(member, candidate)));
         match target {
             Some(group) => group.push(candidate),
             None => groups.push(vec![candidate]),
@@ -378,18 +386,21 @@ fn group_candidates(candidates: &[Candidate]) -> Vec<Vec<&Candidate>> {
     groups
 }
 
-fn same_identity(a: &Finding, b: &Finding) -> bool {
-    match (a.evidence.first(), b.evidence.first()) {
+fn same_identity(a: &Candidate, b: &Candidate) -> bool {
+    match (a.finding.evidence.first(), b.finding.evidence.first()) {
         (Some(left), Some(right)) => {
             left.file == right.file
                 && same_spot(
                     u64::from(left.line),
-                    &a.title,
+                    &a.identity_title,
                     u64::from(right.line),
-                    &b.title,
+                    &b.identity_title,
                 )
         }
-        (None, None) => a.region == b.region && titles_overlap_enough(&a.title, &b.title),
+        (None, None) => {
+            a.finding.region == b.finding.region
+                && titles_overlap_enough(&a.identity_title, &b.identity_title)
+        }
         _ => false,
     }
 }
@@ -1175,6 +1186,156 @@ mod tests {
             entry.finding.title.chars().count() <= 80,
             "under its repaired title: {:?}",
             entry.finding.title
+        );
+        Ok(())
+    }
+
+    fn wide_plan() -> CoveragePlan {
+        let mut wide = plan();
+        if let Some(first) = wide.regions.first_mut() {
+            first.end = 6;
+        }
+        wide
+    }
+
+    fn anchored_at_five(title: &str, mechanism: &str, evidence: Vec<u32>) -> Finding {
+        Finding::new(FindingDraft {
+            region: RegionId(0),
+            aspect: AspectId("error-paths".to_owned()),
+            title: title.to_owned(),
+            mechanism: mechanism.to_owned(),
+            claim: ClaimType::InDiff,
+            evidence: evidence
+                .into_iter()
+                .map(|line| Cite {
+                    file: "src/a.rs".to_owned(),
+                    line,
+                })
+                .collect(),
+            severity: Severity::Warning,
+            fix_hint: None,
+        })
+    }
+
+    #[test]
+    fn a_group_confirms_as_in_diff_when_any_member_cited_an_added_line()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let index = DiffIndex::parse(DIFF)?;
+        let authority = CiteAuthority {
+            index: &index,
+            snapshots: &BTreeMap::new(),
+            served: &SERVED,
+        };
+        let title = "Doc example pins loopctl 0.3 while the manifest bumps";
+        let mechanism = "src/a.rs:5 pins `loopctl =0.3` and line 3 bumps it";
+        let adjacent_only = anchored_at_five(title, mechanism, vec![5]);
+        let with_added = anchored_at_five(title, mechanism, vec![5, 3]);
+        assert!(
+            adjacent_only.id == with_added.id,
+            "the fixture describes one defect"
+        );
+        let reports = [
+            report("zai:glm-5.3", vec![defect(&adjacent_only)]),
+            report("zai:glm-5.4", vec![defect(&with_added)]),
+        ];
+        let verdict = reconcile(
+            &reports,
+            &wide_plan(),
+            &state(),
+            &OracleResults::default(),
+            &AspectRegistry::new(),
+            &authority,
+            &["zai:glm-5.3".to_owned(), "zai:glm-5.4".to_owned()],
+            &crate::contracts::ToolEvidence::default(),
+        );
+        let entry = verdict.confirmed.first().ok_or("two votes confirm it")?;
+        assert_eq!(
+            entry.finding.claim,
+            ClaimType::InDiff,
+            "the member that cited an added line carries the group's claim"
+        );
+        assert_eq!(
+            verdict.blocking_count(),
+            1,
+            "a warning about the branch's own lines blocks"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn repaired_titles_do_not_merge_distinct_defects_at_the_same_line()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let index = DiffIndex::parse(DIFF)?;
+        let authority = CiteAuthority {
+            index: &index,
+            snapshots: &BTreeMap::new(),
+            served: &SERVED,
+        };
+        let retry = anchored_at_five(
+            "Off-by-one in retry counter skips final attempt whenever stream closes between two reads",
+            "The retry loop reads its counter before incrementing it at src/a.rs:5",
+            vec![5],
+        );
+        let socket = anchored_at_five(
+            "Socket read blocks forever without a timeout bounding each wait on silent peers",
+            "The socket read at src/a.rs:5 blocks with no timeout bound",
+            vec![5],
+        );
+        assert!(
+            !crate::identity::shares_any_token(&retry.title, &socket.title),
+            "the fixture's raw titles are disjoint"
+        );
+        let reports = [
+            report("zai:glm-5.3", vec![defect(&retry)]),
+            report("zai:glm-5.4", vec![defect(&socket)]),
+        ];
+        let verdict = reconcile(
+            &reports,
+            &wide_plan(),
+            &state(),
+            &OracleResults::default(),
+            &AspectRegistry::new(),
+            &authority,
+            &["zai:glm-5.3".to_owned(), "zai:glm-5.4".to_owned()],
+            &crate::contracts::ToolEvidence::default(),
+        );
+        assert!(
+            verdict.confirmed.is_empty(),
+            "two different defects stay two findings even though their repaired titles share words: {:?}",
+            verdict.confirmed
+        );
+        assert_eq!(verdict.solo.len(), 2, "{:?}", verdict.solo);
+        assert!(
+            verdict
+                .solo
+                .iter()
+                .all(|entry| entry.finding.title.chars().count() <= 80),
+            "each still carries its repaired title"
+        );
+
+        let same = anchored_at_five(
+            "Retry counter off-by-one skips the final attempt whenever the stream closes between reads",
+            "The retry loop reads its counter before incrementing it at src/a.rs:5",
+            vec![5],
+        );
+        let reports = [
+            report("zai:glm-5.3", vec![defect(&retry)]),
+            report("zai:glm-5.4", vec![defect(&same)]),
+        ];
+        let verdict = reconcile(
+            &reports,
+            &wide_plan(),
+            &state(),
+            &OracleResults::default(),
+            &AspectRegistry::new(),
+            &authority,
+            &["zai:glm-5.3".to_owned(), "zai:glm-5.4".to_owned()],
+            &crate::contracts::ToolEvidence::default(),
+        );
+        assert_eq!(
+            verdict.confirmed.len(),
+            1,
+            "the same defect reported twice still merges on its original wording"
         );
         Ok(())
     }

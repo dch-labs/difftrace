@@ -194,8 +194,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   Confirmed entries whose claim is `AdjacentPreexisting` are now
   excluded from the count; `in-diff` warnings still count, tool
   findings are unchanged. The repaired-candidate path shares the rule
-  through the same count. Pinned by the confirmed half of
-  `a_pre_existing_snippet_cited_on_an_unchanged_line_is_adjacent`.
+  through the same count, and a confirmed group takes the claim `InDiff`
+  whenever any of its members cited an added line, so one unchanged-only
+  vote never relabels a branch-caused defect as pre-existing debt.
+  Pinned by the confirmed half of
+  `a_pre_existing_snippet_cited_on_an_unchanged_line_is_adjacent` and by
+  `a_group_confirms_as_in_diff_when_any_member_cited_an_added_line`.
 
 - **A repaired title no longer parks a valid finding** — a finding
   dropped only for a title over 80 characters used to be repaired and
@@ -207,9 +211,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   claim is narrowed to `AdjacentPreexisting` on unchanged-line evidence
   exactly as a direct candidate's would be, and it keeps the id it had
   before the repair, so an oracle confirmation or a standing issue keyed
-  by that id still applies to it; a repair that still fails validation
-  stays a weak lead naming the remaining reason. Pinned by
+  by that id still applies to it, and it groups with other reports on
+  the title the judge wrote — the repaired title serves display and
+  validation only, so two different defects whose mechanisms share
+  words stay two findings; a repair that still fails validation stays a
+  weak lead naming the remaining reason. Pinned by
   `a_title_repaired_to_a_valid_finding_is_a_candidate_not_a_lead`,
+  `repaired_titles_do_not_merge_distinct_defects_at_the_same_line`,
   `a_repaired_candidate_is_narrowed_to_adjacent_preexisting_on_unchanged_lines`,
   `an_oracle_confirmation_on_the_pre_repair_id_promotes_the_repaired_candidate`
   and the unchanged
