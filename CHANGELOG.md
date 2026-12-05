@@ -214,10 +214,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   by that id still applies to it, and it groups with other reports on
   the title the judge wrote — the repaired title serves display and
   validation only, so two different defects whose mechanisms share
-  words stay two findings; a repair that still fails validation stays a
-  weak lead naming the remaining reason. Pinned by
+  words stay two findings, while a blank title, which has no wording to
+  group on, groups by its repaired title; a repair that still fails
+  validation stays a weak lead naming the remaining reason. Pinned by
   `a_title_repaired_to_a_valid_finding_is_a_candidate_not_a_lead`,
   `repaired_titles_do_not_merge_distinct_defects_at_the_same_line`,
+  `a_blank_title_groups_by_its_repaired_title`,
   `a_repaired_candidate_is_narrowed_to_adjacent_preexisting_on_unchanged_lines`,
   `an_oracle_confirmation_on_the_pre_repair_id_promotes_the_repaired_candidate`
   and the unchanged

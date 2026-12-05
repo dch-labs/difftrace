@@ -338,12 +338,20 @@ fn sort_finding(
             };
             match repaired {
                 Some(repaired) => match validate_finding(&repaired, region, authority, aspects) {
-                    Ok(()) => candidates.push(Candidate {
-                        judge: judge.to_owned(),
-                        profile: judge_profile(judge),
-                        finding: with_normalized_claim(repaired, authority),
-                        identity_title: finding.title.clone(),
-                    }),
+                    Ok(()) => {
+                        let identity_title =
+                            if crate::identity::title_tokens(&finding.title).is_empty() {
+                                repaired.title.clone()
+                            } else {
+                                finding.title.clone()
+                            };
+                        candidates.push(Candidate {
+                            judge: judge.to_owned(),
+                            profile: judge_profile(judge),
+                            finding: with_normalized_claim(repaired, authority),
+                            identity_title,
+                        });
+                    }
                     Err(FindingFailure::Weaken(remaining)) => weak.push(WeakLead {
                         judge: judge.to_owned(),
                         finding: repaired,
@@ -1336,6 +1344,56 @@ mod tests {
             verdict.confirmed.len(),
             1,
             "the same defect reported twice still merges on its original wording"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_blank_title_groups_by_its_repaired_title() -> Result<(), Box<dyn std::error::Error>> {
+        let index = DiffIndex::parse(DIFF)?;
+        let authority = CiteAuthority {
+            index: &index,
+            snapshots: &BTreeMap::new(),
+            served: &SERVED,
+        };
+        let blank = anchored_at_five(
+            "   ",
+            "The retry loop reads its counter before incrementing it at src/a.rs:5",
+            vec![5],
+        );
+        let same = anchored_at_five(
+            " ",
+            "The retry loop reads its counter before incrementing it at src/a.rs:5",
+            vec![5],
+        );
+        let reports = [
+            report("zai:glm-5.3", vec![defect(&blank)]),
+            report("zai:glm-5.4", vec![defect(&same)]),
+        ];
+        let verdict = reconcile(
+            &reports,
+            &wide_plan(),
+            &state(),
+            &OracleResults::default(),
+            &AspectRegistry::new(),
+            &authority,
+            &["zai:glm-5.3".to_owned(), "zai:glm-5.4".to_owned()],
+            &crate::contracts::ToolEvidence::default(),
+        );
+        assert!(
+            verdict.dropped.is_empty() && verdict.weak.is_empty(),
+            "blank titles are repaired and promoted, never dropped: {:?} {:?}",
+            verdict.dropped,
+            verdict.weak
+        );
+        let entry = verdict
+            .confirmed
+            .first()
+            .ok_or("two blank-title votes confirm")?;
+        assert!(
+            entry.finding.title.starts_with("The retry loop"),
+            "under the repaired title: {:?}",
+            entry.finding.title
         );
         Ok(())
     }
