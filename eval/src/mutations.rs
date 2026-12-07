@@ -113,7 +113,32 @@ pub fn anchor_key(anchor: &str) -> String {
 }
 
 fn locate(content: &str, anchor: &str) -> Result<usize, DtError> {
-    let key = anchor_key(anchor);
+    let (line_hint, key) = match anchor.split_once(':') {
+        Some((number, rest))
+            if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) =>
+        {
+            (
+                number.parse::<usize>().ok().filter(|_| true),
+                anchor_key(rest),
+            )
+        }
+        _ => (None, anchor_key(anchor)),
+    };
+    if let Some(wanted) = line_hint {
+        let idx = wanted.saturating_sub(1);
+        return if content
+            .lines()
+            .nth(idx)
+            .is_some_and(|line| line.trim() == key)
+        {
+            Ok(idx)
+        } else {
+            Err(DtError::Mutation {
+                case: "anchor".to_owned(),
+                message: format!("line {wanted} is not `{key}`"),
+            })
+        };
+    }
     let mut hits = content
         .lines()
         .enumerate()
@@ -450,6 +475,26 @@ mod tests {
             "leading indent survives, trailing spaces drop, statement intact: {mutated}"
         );
         assert!(!mutated.contains(".await"));
+    }
+
+    #[test]
+    fn a_line_prefixed_anchor_pins_one_of_several_identical_lines() {
+        let content = "fn scoped() {\n    drop(guard);\n}\nfn again() {\n    drop(guard);\n}\n";
+        assert!(
+            locate(content, "drop(guard);").is_err(),
+            "two lines, no hint"
+        );
+        assert_eq!(locate(content, "2:drop(guard);").unwrap_or_default(), 1);
+        assert_eq!(locate(content, "5:drop(guard);").unwrap_or_default(), 4);
+        assert!(
+            locate(content, "1:drop(guard);").is_err(),
+            "the hint must name a line that carries the anchor"
+        );
+        assert_eq!(
+            transform(Recipe::Leak, content, "5:drop(guard);").unwrap_or_default(),
+            "fn scoped() {\n    drop(guard);\n}\nfn again() {\n}\n",
+            "the hinted line is the one removed"
+        );
     }
 
     #[test]

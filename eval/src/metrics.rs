@@ -163,8 +163,7 @@ pub fn m3_rounds_to_zero(rounds: &[Vec<Finding>]) -> Option<u32> {
 #[must_use]
 fn hit_tokens(text: &str) -> BTreeSet<String> {
     text.to_lowercase()
-        .split([' ', '-', '\t'])
-        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(str::to_owned)
         .collect()
@@ -400,6 +399,38 @@ mod tests {
         assert!(!mutation_hit(&["anything".to_owned()], &[]));
         assert!((m4_recall(3, 4).unwrap_or(0.0) - 0.75).abs() < 1e-9);
         assert_eq!(m4_recall(0, 0), None);
+    }
+
+    #[test]
+    fn a_word_is_a_run_of_alphanumerics_whatever_wraps_it() {
+        let tokens = hit_tokens("Removing `drop(guard)` causes a self-deadlock on the cold path");
+        assert!(
+            tokens.contains("drop")
+                && tokens.contains("guard")
+                && tokens.contains("deadlock")
+                && !tokens.contains("self-deadlock"),
+            "inner punctuation splits: {tokens:?}"
+        );
+        let tokens = hit_tokens("re-locks the same non-reentrant Mutex, deadlocking");
+        assert!(
+            tokens.contains("re")
+                && tokens.contains("locks")
+                && tokens.contains("mutex")
+                && !tokens.contains("lock"),
+            "no stemming: locks is not lock, deadlocking is not deadlock: {tokens:?}"
+        );
+        let expect = vec!["deadlock".to_owned(), "drop".to_owned(), "mutex".to_owned()];
+        assert!(mutation_hit(
+            &["Removing `drop(guard)` causes a self-deadlock on the cold path".to_owned()],
+            &expect
+        ));
+        assert!(
+            !mutation_hit(
+                &["re-locks the same non-reentrant Mutex, deadlocking".to_owned()],
+                &expect
+            ),
+            "one matching word is below the bar"
+        );
     }
 
     #[test]
