@@ -28,10 +28,18 @@ For each region:
    ExternalAssumption if it relies on code or conventions not in these
    materials. Never state an ExternalAssumption as fact.
 6. Cite only lines that exist in the given materials.
-7. A previous round left these issues open in this region: {issues}.
+7. The title is what a human scans first: at most 80 characters, plain
+   words, no code or line numbers. Start with the defect class and a
+   colon (Off-by-one, Dropped await, Unwrap panic, Resource leak, False
+   doc, Broken test, Race, Injection, Contract drift, Dead code, or the
+   closest plain class), then the concrete subject. Keep identifiers,
+   lines and the full mechanism in \"mechanism\" and \"evidence\". When
+   several classes apply, name the root cause in the change rather than
+   its symptom: a failing test is a symptom of what broke it.
+8. A previous round left these issues open in this region: {issues}.
    Re-judge them on the current code: report again only if the defect
    still stands.
-8. These themes are suppressed by the owner: {suppressions}. Do not
+9. These themes are suppressed by the owner: {suppressions}. Do not
    report them again.
 Return the structured report exactly per the schema. An all-clean
 report is a fully successful outcome.";
@@ -40,7 +48,7 @@ pub const SNAPSHOT_BUDGET_LINES: usize = 400;
 pub const REGION_CONTEXT_LINES: u32 = 10;
 const SNAPSHOT_HALF: usize = 200;
 
-pub const REPORT_SCHEMA: &str = r#"{"type":"object","properties":{"region":{"type":"integer"},"note":{"type":"string"},"cells":{"type":"array","items":{"type":"object","properties":{"aspect":{"type":"string"},"verdict":{"enum":["clean","defect","out-of-scope"]},"finding":{"type":"object","properties":{"title":{"type":"string"},"mechanism":{"type":"string"},"claim":{"enum":["in-diff","needs-execution","external-assumption"]},"severity":{"enum":["nitpick","suggestion","warning","critical"]},"evidence":{"type":"array","items":{"type":"string","description":"path:line"}},"fix_hint":{"type":"string"}},"required":["title","mechanism","claim","severity","evidence"]}},"required":["aspect","verdict"]}}},"required":["region","note","cells"]}"#;
+pub const REPORT_SCHEMA: &str = r#"{"type":"object","properties":{"region":{"type":"integer"},"note":{"type":"string"},"cells":{"type":"array","items":{"type":"object","properties":{"aspect":{"type":"string"},"verdict":{"enum":["clean","defect","out-of-scope"]},"finding":{"type":"object","properties":{"title":{"type":"string","description":"At most 80 characters, plain words, no code or line numbers. Start with the defect class and a colon (Off-by-one, Dropped await, Unwrap panic, Resource leak, False doc, Broken test, Race, Injection, Contract drift, Dead code, or the closest plain class), then the concrete subject. Example: Off-by-one: retry loop now runs three times, not two"},"mechanism":{"type":"string"},"claim":{"enum":["in-diff","needs-execution","external-assumption"]},"severity":{"enum":["nitpick","suggestion","warning","critical"]},"evidence":{"type":"array","items":{"type":"string","description":"path:line"}},"fix_hint":{"type":"string"}},"required":["title","mechanism","claim","severity","evidence"]}},"required":["aspect","verdict"]}}},"required":["region","note","cells"]}"#;
 
 #[must_use]
 pub fn system(judge: &str, issues: &str, suppressions: &str, definitions: &str) -> String {

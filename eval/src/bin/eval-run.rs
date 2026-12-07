@@ -23,6 +23,8 @@ struct Args {
     binary: Option<String>,
     only: Vec<usize>,
     twice: bool,
+    m5_wall_budget: Option<u64>,
+    m5_token_budget: Option<u64>,
     out_dir: PathBuf,
 }
 
@@ -46,6 +48,8 @@ fn parse_args() -> Result<Args, DtError> {
     let mut runner = Runner::V1;
     let mut only = Vec::new();
     let mut twice = false;
+    let mut m5_wall_budget = None;
+    let mut m5_token_budget = None;
     let mut out_dir = None;
     let mut raw = std::env::args().skip(1);
     while let Some(flag) = raw.next() {
@@ -61,6 +65,8 @@ fn parse_args() -> Result<Args, DtError> {
                 | "--v1"
                 | "--current"
                 | "--runner"
+                | "--m5-wall-budget"
+                | "--m5-token-budget"
         );
         let value = if needs_value {
             raw.next()
@@ -84,6 +90,16 @@ fn parse_args() -> Result<Args, DtError> {
                 repos.push((name.to_owned(), PathBuf::from(path)));
             }
             "--binary" => binary = Some(value),
+            "--m5-wall-budget" => {
+                m5_wall_budget = Some(value.parse::<u64>().map_err(|_| {
+                    DtError::Cli(format!("{flag} needs a whole number, got {value}"))
+                })?);
+            }
+            "--m5-token-budget" => {
+                m5_token_budget = Some(value.parse::<u64>().map_err(|_| {
+                    DtError::Cli(format!("{flag} needs a whole number, got {value}"))
+                })?);
+            }
             "--runner" => {
                 runner = match value.as_str() {
                     "v1" => Runner::V1,
@@ -146,6 +162,8 @@ fn parse_args() -> Result<Args, DtError> {
         binary,
         only,
         twice,
+        m5_wall_budget,
+        m5_token_budget,
         out_dir: out_dir.unwrap_or_else(|| PathBuf::from("eval").join("reports")),
     })
 }
@@ -203,8 +221,10 @@ fn parity_report(args: &Args) -> Result<(), DtError> {
     };
     let v1: ParityMetrics = serde_json::from_str(&read(v1_path)?)
         .map_err(|err| DtError::Cli(format!("{}: {err}", v1_path.display())))?;
-    let current: ParityMetrics = serde_json::from_str(&read(current_path)?)
+    let mut current: ParityMetrics = serde_json::from_str(&read(current_path)?)
         .map_err(|err| DtError::Cli(format!("{}: {err}", current_path.display())))?;
+    current.m5_wall_budget_secs = args.m5_wall_budget.or(current.m5_wall_budget_secs);
+    current.m5_token_budget = args.m5_token_budget.or(current.m5_token_budget);
     let text = render_parity(&v1, &current);
     let path = args.out_dir.join("current-vs-v1.md");
     std::fs::write(&path, &text).map_err(DtError::Io)?;
@@ -276,7 +296,7 @@ fn golden_baseline(args: &Args) -> Result<(), DtError> {
         branches,
         runs: index.len(),
         posted_findings: golden.len(),
-        note: "m1 is 0 by construction while the seed file is empty; m3 is per branch \
+        note: "m1 is unmeasured while no blocking finding is labeled; m3 is per branch \
                below; m2/m4/m5 need live reviewer runs (owner-gated spend)."
             .to_owned(),
     };
@@ -311,6 +331,7 @@ fn to_finding(row: &FindingRow) -> Finding {
         line: row.line,
         title: row.title.clone(),
         severity: row.severity,
+        confirmed: true,
     }
 }
 
@@ -335,7 +356,7 @@ fn write_reports(out_dir: &Path, tag: &str, report: &GoldenReport) -> Result<(),
         format!("- runs: {}", report.runs),
         format!("- posted findings: {}", report.posted_findings),
         format!(
-            "- m1 false blockers: {:.3}",
+            "- m1 false blockers: {:?}",
             report.metrics.m1_false_blockers
         ),
         String::new(),
@@ -388,13 +409,55 @@ fn list_reviews(dir: &Path) -> Vec<String> {
         .collect()
 }
 
+fn work_state_path(home: &str, work: &Path) -> PathBuf {
+    let label = work.file_name().map_or_else(
+        || "_".to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    PathBuf::from(home)
+        .join(".difftrace")
+        .join("state")
+        .join(format!("{label}.state.json"))
+}
+
+fn state_rounds_of_new_reports(dir: &Path, before: &[String], label: &str) -> Vec<u64> {
+    let mut rounds = Vec::new();
+    for name in list_reviews(dir) {
+        if before.contains(&name)
+            || !name.ends_with(".report.json")
+            || !name.starts_with(&format!("{label}-"))
+        {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(dir.join(&name)) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        if let Some(round) = value
+            .get("state")
+            .and_then(|state| state.get("round"))
+            .and_then(serde_json::Value::as_u64)
+        {
+            rounds.push(round);
+        }
+    }
+    rounds.sort_unstable();
+    rounds
+}
+
 fn findings_from_new_transcripts(
     transcripts: &Path,
     before: &[String],
+    label: &str,
 ) -> Result<Vec<Finding>, DtError> {
     let mut findings = Vec::new();
     for name in list_reviews(transcripts) {
-        if before.contains(&name) || name.ends_with(".report.json") {
+        if before.contains(&name)
+            || name.ends_with(".report.json")
+            || !name.starts_with(&format!("{label}-"))
+        {
             continue;
         }
         let text = std::fs::read_to_string(transcripts.join(&name)).map_err(DtError::Io)?;
@@ -429,15 +492,21 @@ fn mutation_runs(args: &Args) -> Result<(), DtError> {
         };
         let runs = if args.twice { 2 } else { 1 };
         let mut run_findings: Vec<Vec<Finding>> = Vec::new();
-        for _ in 0..runs {
+        let work = work_root.join(format!(
+            "{}-{}",
+            case.repo,
+            case.base.get(..7).unwrap_or(case.base.as_str())
+        ));
+        let label = work.file_name().map_or_else(
+            || "_".to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        for run in 1..=runs {
             let before = list_reviews(&reviews);
+            let removed = matches!(args.runner, Runner::Current)
+                && std::fs::remove_file(work_state_path(&home, &work)).is_ok();
             let started = Instant::now();
             mutations::apply(case, root, &work_root, false)?;
-            let work = work_root.join(format!(
-                "{}-{}",
-                case.repo,
-                case.base.get(..7).unwrap_or(case.base.as_str())
-            ));
             let status = std::process::Command::new(&binary)
                 .current_dir(&work)
                 .args(["review", "--base", &case.base])
@@ -449,27 +518,43 @@ fn mutation_runs(args: &Args) -> Result<(), DtError> {
                 eprintln!("eval-run: case {} exited {}", idx.saturating_add(1), status);
             }
             let harvested = match args.runner {
-                Runner::V1 => findings_from_new_transcripts(&reviews, &before)?,
+                Runner::V1 => findings_from_new_transcripts(&reviews, &before, &label)?,
                 Runner::Current => {
-                    difftrace_eval::report::findings_from_new_reports(&reviews, &before)?
+                    difftrace_eval::report::findings_from_new_reports(&reviews, &before, &label)?
                 }
             };
+            if matches!(args.runner, Runner::Current) {
+                eprintln!(
+                    "eval-run: case {} run {run}: prior state removed {removed}, report rounds {:?}",
+                    idx.saturating_add(1),
+                    state_rounds_of_new_reports(&reviews, &before, &label)
+                );
+            }
             run_findings.push(harvested);
         }
 
-        let titles = run_findings.first().map_or_default(|findings| {
-            findings
+        let hit_in = |findings: &[Finding]| {
+            let titles = findings
                 .iter()
                 .map(|finding| finding.title.clone())
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            metrics::mutation_hit(&titles, &case.expect_title_tokens)
+        };
+        let hit_run1 = run_findings
+            .first()
+            .is_some_and(|findings| hit_in(findings));
+        let hit = run_findings.iter().any(|findings| hit_in(findings));
+        let posted = run_findings.first().map_or(0, Vec::len);
+        results.push(CaseOutcome {
+            hit,
+            hit_run1,
+            run_findings,
         });
-        let hit = metrics::mutation_hit(&titles, &case.expect_title_tokens);
-        results.push(CaseOutcome { hit, run_findings });
         eprintln!(
-            "eval-run: case {} [{}]: {} findings, hit={hit}",
+            "eval-run: case {} [{}]: {} findings, hit={hit} (run 1: {hit_run1})",
             idx.saturating_add(1),
             case.recipe.as_str(),
-            titles.len()
+            posted
         );
     }
     let report = summarize_cases(&results, wall_total);
@@ -482,11 +567,13 @@ fn mutation_runs(args: &Args) -> Result<(), DtError> {
 
 struct CaseOutcome {
     hit: bool,
+    hit_run1: bool,
     run_findings: Vec<Vec<Finding>>,
 }
 
 fn summarize_cases(results: &[CaseOutcome], wall_secs: u64) -> MutationReport {
     let hits = results.iter().filter(|outcome| outcome.hit).count();
+    let run1_hits = results.iter().filter(|outcome| outcome.hit_run1).count();
     let mut idempotent: Option<bool> = None;
     for outcome in results {
         if outcome.run_findings.len() == 2 {
@@ -496,11 +583,25 @@ fn summarize_cases(results: &[CaseOutcome], wall_secs: u64) -> MutationReport {
                 Some(idempotent.unwrap_or(true) && metrics::m2_idempotent(&first, &second));
         }
     }
+    let pairs = results
+        .iter()
+        .filter(|outcome| outcome.run_findings.len() == 2);
+    let pair_count = pairs.clone().count();
+    let equivalent = pairs
+        .filter(|outcome| {
+            metrics::m2_verdict_equivalent(
+                outcome.run_findings.first().map_or(&[], Vec::as_slice),
+                outcome.run_findings.get(1).map_or(&[], Vec::as_slice),
+            )
+        })
+        .count();
     MutationReport {
         cases_run: results.len(),
         hits,
         m2_idempotent: idempotent,
+        m2_verdict_equivalence: metrics::m2_equivalence_rate(equivalent, pair_count),
         m4_recall: metrics::m4_recall(hits, results.len()),
+        m4_run1_recall: metrics::m4_recall(run1_hits, results.len()),
         m5_wall_secs: wall_secs,
     }
 }
@@ -510,7 +611,9 @@ struct MutationReport {
     cases_run: usize,
     hits: usize,
     m2_idempotent: Option<bool>,
+    m2_verdict_equivalence: Option<f64>,
     m4_recall: Option<f64>,
+    m4_run1_recall: Option<f64>,
     m5_wall_secs: u64,
 }
 
@@ -580,6 +683,16 @@ mod tests {
     }
 
     #[test]
+    fn the_worktree_state_file_is_the_one_the_reviewer_writes() {
+        let work = Path::new("/home/x/.difftrace/eval-work/loopctl-50df721");
+        assert_eq!(
+            work_state_path("/home/x", work),
+            PathBuf::from("/home/x/.difftrace/state/loopctl-50df721.state.json"),
+            "the label is the checkout's root directory name, as the reviewer derives it"
+        );
+    }
+
+    #[test]
     fn twice_counts_cases_not_runs_for_recall() {
         let case = || {
             vec![Finding {
@@ -587,10 +700,12 @@ mod tests {
                 line: 3,
                 title: "the lock is dropped".to_owned(),
                 severity: difftrace_eval::extract::Severity::Warning,
+                confirmed: true,
             }]
         };
         let one_case_two_runs = vec![CaseOutcome {
             hit: true,
+            hit_run1: true,
             run_findings: vec![case(), case()],
         }];
         let report = summarize_cases(&one_case_two_runs, 0);
@@ -605,13 +720,20 @@ mod tests {
             report.m4_recall
         );
         assert_eq!(report.m2_idempotent, Some(true));
+        assert_eq!(
+            report.m2_verdict_equivalence,
+            Some(1.0),
+            "two runs that block at the same spot are verdict-equivalent"
+        );
         let two_cases = vec![
             CaseOutcome {
                 hit: true,
+                hit_run1: true,
                 run_findings: vec![Vec::new()],
             },
             CaseOutcome {
                 hit: false,
+                hit_run1: false,
                 run_findings: vec![Vec::new()],
             },
         ];

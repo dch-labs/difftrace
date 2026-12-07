@@ -1,6 +1,6 @@
 //! A real dch finding that the cite scanner demoted as
-//! mechanism-cites-no-region-line validates against its own region; the
-//! same region still rejects a hand-waving mechanism.
+//! mechanism-cites-no-region-line validates against its own region; a
+//! hand-waving mechanism is kept only while its evidence anchors the region.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -42,6 +42,11 @@ type Validated = (Result<(), FindingFailure>, Vec<Cite>);
 
 fn validate(mechanism: &str) -> Result<Validated, Box<dyn Error>> {
     let recorded = recorded()?;
+    validate_with(mechanism, recorded.evidence)
+}
+
+fn validate_with(mechanism: &str, evidence: Vec<Cite>) -> Result<Validated, Box<dyn Error>> {
+    let recorded = recorded()?;
     let index = DiffIndex::parse(DIFF)?;
     let region = region(&index)?;
     let snapshots = BTreeMap::new();
@@ -51,10 +56,10 @@ fn validate(mechanism: &str) -> Result<Validated, Box<dyn Error>> {
         snapshots: &snapshots,
         served: &served,
     };
-    for cite in &recorded.evidence {
+    for cite in &evidence {
         assert!(
             authority.admits(&region, cite),
-            "recorded evidence {}:{} is an added line of the diff",
+            "evidence {}:{} is an added line of the diff",
             cite.file,
             cite.line
         );
@@ -65,7 +70,7 @@ fn validate(mechanism: &str) -> Result<Validated, Box<dyn Error>> {
         title: recorded.title.clone(),
         mechanism: mechanism.to_owned(),
         claim: recorded.claim,
-        evidence: recorded.evidence.clone(),
+        evidence,
         severity: recorded.severity,
         fix_hint: None,
     });
@@ -97,14 +102,33 @@ fn the_recorded_otlp_headers_finding_validates_against_its_region() -> Result<()
 }
 
 #[test]
-fn the_same_region_still_rejects_a_hand_waving_mechanism() -> Result<(), Box<dyn Error>> {
+fn hand_waving_is_kept_only_while_its_evidence_anchors_the_region() -> Result<(), Box<dyn Error>> {
     let (outcome, mined) = validate("the code is generally racy")?;
+    assert_eq!(mined, Vec::new(), "nothing is mined from hand-waving");
+    assert_eq!(
+        outcome,
+        Ok(()),
+        "the recorded evidence cites added lines of the region; that anchors the finding when its prose does not"
+    );
+    let index = DiffIndex::parse(DIFF)?;
+    let elsewhere = file_spans(&index)
+        .into_iter()
+        .find(|span| span.file != REGION_FILE)
+        .ok_or("the recorded diff carries a second file")?;
+    let (outcome, mined) = validate_with(
+        "the code is generally racy",
+        vec![Cite {
+            file: elsewhere.file,
+            line: elsewhere.start,
+        }],
+    )?;
     assert_eq!(mined, Vec::new(), "nothing is mined from hand-waving");
     assert_eq!(
         outcome,
         Err(FindingFailure::Weaken(
             DropReason::MechanismCitesNoRegionLine
-        ))
+        )),
+        "evidence that anchors another region leaves nothing grounding this one"
     );
     Ok(())
 }

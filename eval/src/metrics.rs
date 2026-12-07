@@ -7,7 +7,7 @@ use crate::extract::{Finding, Severity};
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Metrics {
-    pub m1_false_blockers: f64,
+    pub m1_false_blockers: Option<f64>,
     pub m2_idempotent: Option<bool>,
     pub m3_rounds_to_zero: Option<u32>,
     pub m4_recall: Option<f64>,
@@ -23,22 +23,19 @@ pub fn is_blocking(severity: Severity) -> bool {
 }
 
 #[must_use]
-pub fn m1_false_blockers(golden: &[GoldenFinding]) -> f64 {
+pub fn m1_false_blockers(golden: &[GoldenFinding]) -> Option<f64> {
     let blocking: Vec<&GoldenFinding> = golden
         .iter()
         .filter(|finding| is_blocking(finding.severity))
         .collect();
-    let Some(total) = u32::try_from(blocking.len()).ok() else {
-        return 0.0;
-    };
-    if total == 0 {
-        return 0.0;
-    }
+    let total = u32::try_from(blocking.len())
+        .ok()
+        .filter(|total| *total > 0)?;
     let false_positives = blocking
         .iter()
         .filter(|finding| finding.label == Label::FalsePositive)
         .count();
-    f64::from(u32::try_from(false_positives).unwrap_or(0)) / f64::from(total)
+    Some(f64::from(u32::try_from(false_positives).unwrap_or(0)) / f64::from(total))
 }
 
 fn structural_key(finding: &Finding) -> (String, u64, Severity, BTreeSet<String>) {
@@ -57,6 +54,30 @@ pub fn m2_idempotent(first: &[Finding], second: &[Finding]) -> bool {
     left.sort();
     right.sort();
     left == right
+}
+
+#[must_use]
+pub fn m2_verdict_equivalent(first: &[Finding], second: &[Finding]) -> bool {
+    let (left, right) = (blocking(first), blocking(second));
+    left.len() == right.len()
+        && left
+            .iter()
+            .all(|a| right.iter().any(|b| same_file_spot(a, b)))
+}
+
+fn blocking(run: &[Finding]) -> Vec<&Finding> {
+    run.iter()
+        .filter(|finding| finding.confirmed && is_blocking(finding.severity))
+        .collect()
+}
+
+fn same_file_spot(a: &Finding, b: &Finding) -> bool {
+    a.file == b.file && lines_within(a.line, b.line, LINE_DRIFT_TOLERANCE)
+}
+
+#[must_use]
+pub fn m2_equivalence_rate(equivalent: usize, pairs: usize) -> Option<f64> {
+    m4_recall(equivalent, pairs)
 }
 
 fn lines_within(a: u64, b: u64, span: u64) -> bool {
@@ -142,8 +163,8 @@ pub fn m3_rounds_to_zero(rounds: &[Vec<Finding>]) -> Option<u32> {
 #[must_use]
 fn hit_tokens(text: &str) -> BTreeSet<String> {
     text.to_lowercase()
-        .split([' ', '-', '\t'])
-        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
         .map(str::to_owned)
         .collect()
 }
@@ -191,6 +212,7 @@ mod tests {
             line,
             title: title.to_owned(),
             severity,
+            confirmed: true,
         }
     }
 
@@ -225,14 +247,15 @@ mod tests {
             golden(4, "unknown blocker", Severity::Warning, Label::Unknown),
             golden(5, "suggestion", Severity::Suggestion, Label::Unknown),
         ];
-        let m1 = m1_false_blockers(&set);
+        let m1 = m1_false_blockers(&set).unwrap_or(1.0);
         assert!(
             (m1 - 1.0 / 3.0).abs() < 1e-9,
             "one of three blocking findings is false — the refuted nitpick is not blocking: {m1}"
         );
-        assert!(
-            (m1_false_blockers(&[]) - 0.0).abs() < 1e-9,
-            "no findings is zero"
+        assert_eq!(
+            m1_false_blockers(&[]),
+            None,
+            "no findings measures nothing — it is not zero"
         );
         let non_blocking = vec![golden(
             9,
@@ -240,7 +263,71 @@ mod tests {
             Severity::Nitpick,
             Label::Unknown,
         )];
-        assert!((m1_false_blockers(&non_blocking) - 0.0).abs() < 1e-9);
+        assert_eq!(
+            m1_false_blockers(&non_blocking),
+            None,
+            "nothing blocking to label measures nothing"
+        );
+    }
+
+    #[test]
+    fn verdict_equivalence_ignores_wording_and_advisories_but_not_the_blocking_spots() {
+        let first = vec![
+            finding(
+                "src/a.rs",
+                10,
+                "Off-by-one: loop runs once too often",
+                Severity::Warning,
+            ),
+            finding("src/b.rs", 5, "Nit: naming", Severity::Nitpick),
+        ];
+        let reworded = vec![
+            finding(
+                "src/a.rs",
+                12,
+                "Broken test: the retry count is wrong",
+                Severity::Warning,
+            ),
+            finding("src/c.rs", 40, "Another advisory", Severity::Suggestion),
+        ];
+        assert!(
+            m2_verdict_equivalent(&first, &reworded),
+            "the same blocking spot within drift, with different words and advisories"
+        );
+        let elsewhere = vec![finding(
+            "src/a.rs",
+            80,
+            "Off-by-one: elsewhere",
+            Severity::Warning,
+        )];
+        assert!(
+            !m2_verdict_equivalent(&first, &elsewhere),
+            "a blocking spot that moved blocks differently"
+        );
+        let unblocked = vec![finding(
+            "src/a.rs",
+            10,
+            "Nit: same place",
+            Severity::Nitpick,
+        )];
+        assert!(
+            !m2_verdict_equivalent(&first, &unblocked),
+            "one run blocks, the other does not"
+        );
+        let solo_warning = Finding {
+            confirmed: false,
+            ..finding("src/a.rs", 10, "Warning but unconfirmed", Severity::Warning)
+        };
+        assert!(
+            !m2_verdict_equivalent(&first, std::slice::from_ref(&solo_warning)),
+            "a solo warning never blocks, so a confirmed blocker versus a solo one is a different verdict"
+        );
+        assert!(
+            m2_verdict_equivalent(&[solo_warning], &[]),
+            "a solo warning and nothing at all are the same verdict: nothing blocks"
+        );
+        assert_eq!(m2_equivalence_rate(3, 4), Some(0.75));
+        assert_eq!(m2_equivalence_rate(0, 0), None);
     }
 
     #[test]
@@ -312,6 +399,54 @@ mod tests {
         assert!(!mutation_hit(&["anything".to_owned()], &[]));
         assert!((m4_recall(3, 4).unwrap_or(0.0) - 0.75).abs() < 1e-9);
         assert_eq!(m4_recall(0, 0), None);
+    }
+
+    #[test]
+    fn a_word_is_a_run_of_alphanumerics_whatever_wraps_it() {
+        let tokens = hit_tokens("Removing `drop(guard)` causes a self-deadlock on the cold path");
+        assert!(
+            tokens.contains("drop")
+                && tokens.contains("guard")
+                && tokens.contains("deadlock")
+                && !tokens.contains("self-deadlock"),
+            "inner punctuation splits: {tokens:?}"
+        );
+        let tokens = hit_tokens("re-locks the same non-reentrant Mutex, deadlocking");
+        assert!(
+            tokens.contains("re")
+                && tokens.contains("locks")
+                && tokens.contains("mutex")
+                && !tokens.contains("lock"),
+            "no stemming: locks is not lock, deadlocking is not deadlock: {tokens:?}"
+        );
+        let expect = vec!["deadlock".to_owned(), "drop".to_owned(), "mutex".to_owned()];
+        assert!(mutation_hit(
+            &["Removing `drop(guard)` causes a self-deadlock on the cold path".to_owned()],
+            &expect
+        ));
+        assert!(
+            !mutation_hit(
+                &["re-locks the same non-reentrant Mutex, deadlocking".to_owned()],
+                &expect
+            ),
+            "one matching word is below the bar"
+        );
+    }
+
+    #[test]
+    fn a_class_prefix_with_a_colon_still_matches_its_words() {
+        let expect = vec![
+            "boundary".to_owned(),
+            "comparison".to_owned(),
+            "off-by-one".to_owned(),
+        ];
+        assert!(
+            mutation_hit(
+                &["Off-by-one: retry loop now runs three times, not two".to_owned()],
+                &expect
+            ),
+            "\"one:\" is the word \"one\""
+        );
     }
 
     #[test]

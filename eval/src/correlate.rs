@@ -332,6 +332,7 @@ mod tests {
             line,
             title: title.to_owned(),
             severity: Severity::Warning,
+            confirmed: true,
         }
     }
 

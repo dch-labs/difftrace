@@ -637,6 +637,10 @@ pub fn repaired_title(finding: &Finding) -> Option<String> {
         .map(str::trim)
         .find(|clause| clause.chars().any(char::is_alphanumeric))?;
     let mut kept = String::new();
+    if let Some(class) = class_prefix(&finding.title, clause) {
+        kept.push_str(class);
+        kept.push_str(": ");
+    }
     for ch in clause.chars() {
         if kept.chars().count() >= MAX_TITLE_CHARS.saturating_sub(1) {
             break;
@@ -649,6 +653,17 @@ pub fn repaired_title(finding: &Finding) -> Option<String> {
         title.push('…');
     }
     (!title.is_empty()).then_some(title)
+}
+
+fn class_prefix<'a>(title: &'a str, clause: &str) -> Option<&'a str> {
+    let (head, _) = title.split_once(": ")?;
+    let plain = head
+        .chars()
+        .all(|c| c.is_alphabetic() || c == ' ' || c == '-');
+    let short = head.chars().count() <= 30;
+    let leading = head.chars().next().is_some_and(char::is_uppercase);
+    let repeated = clause.to_lowercase().starts_with(&head.to_lowercase());
+    (plain && short && leading && !repeated).then_some(head)
 }
 
 pub fn validate_finding(
@@ -678,12 +693,20 @@ pub fn validate_finding(
             return Err(FindingFailure::Weaken(DropReason::CiteOutsideMaterials));
         }
     }
-    if !mechanism_cites_region(&finding.mechanism, region, authority) {
+    if !mechanism_cites_region(&finding.mechanism, region, authority)
+        && !evidence_cites_region(finding, region)
+    {
         return Err(FindingFailure::Weaken(
             DropReason::MechanismCitesNoRegionLine,
         ));
     }
     Ok(())
+}
+
+fn evidence_cites_region(finding: &Finding, region: &Region) -> bool {
+    finding.evidence.iter().any(|cite| {
+        cite.file == region.file && cite.line >= region.start && cite.line <= region.end
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -698,14 +721,6 @@ fn mechanism_cites_region(mechanism: &str, region: &Region, authority: &CiteAuth
         .any(|span| span_anchors(span, region, authority))
 }
 
-// A cited range counts as a whole: it anchors when it overlaps the
-// region and some admitted line of the overlap exists — so an added
-// line strictly inside a range that straddles the region still anchors
-// — or when a served window overlaps it anywhere. Admission is by
-// interval: one range query into the index's line map, the snapshot
-// window's two intervals and the served windows, never a visit per
-// line, so a cite spanning the whole line space costs the same as one
-// spanning five lines.
 fn span_anchors(span: &Span, region: &Region, authority: &CiteAuthority<'_>) -> bool {
     if span.file != region.file {
         return false;
@@ -1640,7 +1655,7 @@ mod validation_tests {
     }
 
     #[test]
-    fn a_finding_whose_mechanism_cites_no_region_line_is_dropped() {
+    fn a_mechanism_without_a_region_line_needs_its_evidence_to_anchor_one() {
         let (index, region, aspects) = setup();
         let snapshots = no_head_lines();
         let authority = CiteAuthority {
@@ -1653,18 +1668,50 @@ mod validation_tests {
         });
         assert_eq!(
             validate_finding(&finding, &region, &authority, &aspects),
+            Ok(()),
+            "the structured evidence cites src/a.rs:2, a line of the region"
+        );
+        let narrow = Region {
+            file: "src/a.rs".to_owned(),
+            start: 3,
+            end: 3,
+            kind: RegionKind::Added,
+        };
+        assert_eq!(
+            validate_finding(&finding, &narrow, &authority, &aspects),
             Err(FindingFailure::Weaken(
                 DropReason::MechanismCitesNoRegionLine,
-            ))
+            )),
+            "line 2 is admitted but lies outside a region that spans only line 3"
         );
         let outside = with(draft(), |d| {
             d.mechanism = "src/other.rs:3 shows the bug".to_owned();
         });
         assert_eq!(
-            validate_finding(&outside, &region, &authority, &aspects),
+            validate_finding(&outside, &narrow, &authority, &aspects),
             Err(FindingFailure::Weaken(
                 DropReason::MechanismCitesNoRegionLine,
             ))
+        );
+    }
+
+    #[test]
+    fn a_repaired_title_keeps_the_defect_class() {
+        let mechanism = "pending.tick() drops the future; nothing awaits it".to_owned();
+        let mut finding = with(draft(), |d| {
+            d.title =
+                "Dropped await: a title that ran well past the limit the contract sets".to_owned();
+            d.mechanism = mechanism.clone();
+        });
+        assert_eq!(
+            repaired_title(&finding).as_deref(),
+            Some("Dropped await: pending.tick() drops the future")
+        );
+        finding.title = "in test_notified_after_reset, line 253 changes".to_owned();
+        assert_eq!(
+            repaired_title(&finding).as_deref(),
+            Some("pending.tick() drops the future"),
+            "a title without a class prefix gains none"
         );
     }
 
@@ -1700,12 +1747,13 @@ mod validation_tests {
             snapshots: &snapshots,
             served,
         };
-        let aspects = AspectRegistry::new();
-        let finding = with(draft(), |d| {
-            d.mechanism = mechanism.to_owned();
-            d.evidence = vec![cite("src/a.rs", 2)];
-        });
-        validate_finding(&finding, region, &authority, &aspects)
+        if mechanism_cites_region(mechanism, region, &authority) {
+            Ok(())
+        } else {
+            Err(FindingFailure::Weaken(
+                DropReason::MechanismCitesNoRegionLine,
+            ))
+        }
     }
 
     #[test]

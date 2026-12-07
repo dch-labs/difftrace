@@ -312,6 +312,42 @@ fn sort_finding(
     weak: &mut Vec<WeakLead>,
     dropped: &mut Vec<Dropped>,
 ) {
+    let mut capped = finding.clone();
+    let mut ceiling = aspects.ceiling(&capped.aspect);
+    if capped.claim == ClaimType::ExternalAssumption && Severity::Suggestion < ceiling {
+        ceiling = Severity::Suggestion;
+    }
+    if capped.severity > ceiling {
+        tracing::debug!(
+            target: "difftrace::reconcile",
+            from = ?capped.severity,
+            to = ?ceiling,
+            title = %capped.title,
+            "severity capped at the aspect ceiling; the finding is kept"
+        );
+        capped.severity = ceiling;
+    }
+    if capped
+        .evidence
+        .iter()
+        .any(|cite| authority.admits(region, cite))
+    {
+        let before = capped.evidence.len();
+        capped
+            .evidence
+            .retain(|cite| authority.admits(region, cite));
+        let removed = before.saturating_sub(capped.evidence.len());
+        if removed > 0 {
+            capped.discarded_cites = capped.discarded_cites.saturating_add(removed);
+            tracing::debug!(
+                target: "difftrace::reconcile",
+                removed,
+                title = %capped.title,
+                "cites outside the materials pruned; one stray cite does not sink a finding its region cites anchor"
+            );
+        }
+    }
+    let finding = &capped;
     match validate_finding(finding, region, authority, aspects) {
         Ok(()) => candidates.push(Candidate {
             judge: judge.to_owned(),
@@ -322,6 +358,12 @@ fn sort_finding(
         Err(FindingFailure::Weaken(reason)) => {
             let finding =
                 repair_cites(finding, region, authority).unwrap_or_else(|| finding.clone());
+            tracing::debug!(
+                target: "difftrace::reconcile",
+                reason = ?reason,
+                title = %finding.title,
+                "finding weakened to a lead"
+            );
             weak.push(WeakLead {
                 judge: judge.to_owned(),
                 finding,
@@ -336,8 +378,8 @@ fn sort_finding(
             } else {
                 None
             };
-            match repaired {
-                Some(repaired) => match validate_finding(&repaired, region, authority, aspects) {
+            if let Some(repaired) = repaired {
+                match validate_finding(&repaired, region, authority, aspects) {
                     Ok(()) => {
                         let identity_title =
                             if crate::identity::title_tokens(&finding.title).is_empty() {
@@ -352,26 +394,49 @@ fn sort_finding(
                             identity_title,
                         });
                     }
-                    Err(FindingFailure::Weaken(remaining)) => weak.push(WeakLead {
-                        judge: judge.to_owned(),
-                        finding: repaired,
-                        reason: remaining,
-                        repaired: Some(finding.title.clone()),
-                        also_at: Vec::new(),
-                    }),
-                    Err(FindingFailure::Drop(_)) => weak.push(WeakLead {
-                        judge: judge.to_owned(),
-                        finding: repaired,
-                        reason,
-                        repaired: Some(finding.title.clone()),
-                        also_at: Vec::new(),
-                    }),
-                },
-                None => dropped.push(Dropped {
+                    Err(FindingFailure::Weaken(remaining)) => {
+                        tracing::debug!(
+                            target: "difftrace::reconcile",
+                            reason = ?remaining,
+                            title = %repaired.title,
+                            "repaired finding weakened to a lead"
+                        );
+                        weak.push(WeakLead {
+                            judge: judge.to_owned(),
+                            finding: repaired,
+                            reason: remaining,
+                            repaired: Some(finding.title.clone()),
+                            also_at: Vec::new(),
+                        });
+                    }
+                    Err(FindingFailure::Drop(second)) => {
+                        tracing::debug!(
+                            target: "difftrace::reconcile",
+                            reason = ?second,
+                            title = %repaired.title,
+                            "repaired finding dropped to a lead; the reason is the re-validation failure, not the original MalformedTitle"
+                        );
+                        weak.push(WeakLead {
+                            judge: judge.to_owned(),
+                            finding: repaired,
+                            reason: second,
+                            repaired: Some(finding.title.clone()),
+                            also_at: Vec::new(),
+                        });
+                    }
+                }
+            } else {
+                tracing::debug!(
+                    target: "difftrace::reconcile",
+                    reason = ?reason,
+                    title = %finding.title,
+                    "finding dropped"
+                );
+                dropped.push(Dropped {
                     judge: judge.to_owned(),
                     finding: finding.clone(),
                     reason,
-                }),
+                });
             }
         }
     }
@@ -1066,6 +1131,158 @@ mod tests {
     }
 
     #[test]
+    fn a_stray_cite_is_discarded_when_another_cite_anchors_the_region()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut stray = draft("Lock is dropped too early", 3, Severity::Warning);
+        stray.evidence = vec![
+            Cite {
+                file: "src/a.rs".to_owned(),
+                line: 3,
+            },
+            Cite {
+                file: "docs/guide.md".to_owned(),
+                line: 7,
+            },
+        ];
+        let reports = [report("a", vec![defect(&Finding::new(stray))])];
+        let verdict = drive(&reports, &["a"], &state(), &OracleResults::default(), &[])?;
+        assert!(verdict.weak.is_empty(), "{:?}", verdict.weak);
+        let kept = verdict.solo.first().ok_or("the anchored finding is kept")?;
+        assert_eq!(
+            kept.finding.evidence.len(),
+            1,
+            "{:?}",
+            kept.finding.evidence
+        );
+        assert_eq!(kept.finding.evidence.first().ok_or("cite")?.line, 3);
+        assert_eq!(kept.finding.discarded_cites, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn the_defect_class_is_part_of_a_finding_identity_on_the_same_line()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let same = |title: &str| {
+            aspected(
+                title,
+                3,
+                Severity::Warning,
+                "error-paths",
+                ClaimType::InDiff,
+            )
+        };
+        let reports = [
+            report(
+                "a",
+                vec![defect(&Finding::new(same(
+                    "Dropped await: the retry loop never polls the future",
+                )))],
+            ),
+            report(
+                "b",
+                vec![defect(&Finding::new(same(
+                    "Dropped await: the fixture's future is never polled",
+                )))],
+            ),
+        ];
+        let verdict = drive(
+            &reports,
+            &["a", "b"],
+            &state(),
+            &OracleResults::default(),
+            &[],
+        )?;
+        assert_eq!(verdict.confirmed.len(), 1, "{:?}", verdict.solo);
+        let reports = [
+            report(
+                "a",
+                vec![defect(&Finding::new(same(
+                    "Dropped await: the retry loop never polls",
+                )))],
+            ),
+            report(
+                "b",
+                vec![defect(&Finding::new(same(
+                    "Dropped await: a smoke test no longer compiles",
+                )))],
+            ),
+        ];
+        let verdict = drive(
+            &reports,
+            &["a", "b"],
+            &state(),
+            &OracleResults::default(),
+            &[],
+        )?;
+        assert_eq!(
+            verdict.confirmed.len(),
+            1,
+            "the class alone merges on the same line: {:?}",
+            verdict.solo
+        );
+        let apart = report(
+            "b",
+            vec![defect(&Finding::new(aspected(
+                "Dropped await: a smoke test no longer compiles",
+                4,
+                Severity::Warning,
+                "error-paths",
+                ClaimType::InDiff,
+            )))],
+        );
+        let mut first = reports;
+        first[1] = apart;
+        let verdict = drive(
+            &first,
+            &["a", "b"],
+            &state(),
+            &OracleResults::default(),
+            &[],
+        )?;
+        assert!(
+            verdict.confirmed.is_empty() && verdict.solo.len() == 2,
+            "disjoint subjects a line apart stay two advisories: {:?}",
+            verdict.solo
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_finding_rated_above_its_aspect_ceiling_is_kept_at_the_ceiling()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let finding = aspected(
+            "False doc: the comment promises a panic the code never raises",
+            3,
+            Severity::Critical,
+            "docs",
+            ClaimType::InDiff,
+        );
+        let reports = [report(
+            "zai:glm-5.3-flash",
+            vec![defect(&Finding::new(finding))],
+        )];
+        let verdict = drive(
+            &reports,
+            &["zai:glm-5.3-flash"],
+            &state(),
+            &OracleResults::default(),
+            &[],
+        )?;
+        assert!(verdict.dropped.is_empty(), "{:?}", verdict.dropped);
+        assert_eq!(verdict.solo.len(), 1, "a single judge's finding is solo");
+        assert_eq!(
+            verdict.solo.first().ok_or("solo")?.finding.severity,
+            Severity::Suggestion
+        );
+        assert_eq!(
+            verdict.blocking_count(),
+            0,
+            "the capped severity never blocks"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_title_repaired_to_a_valid_finding_is_a_candidate_not_a_lead()
     -> Result<(), Box<dyn std::error::Error>> {
         let mechanism = "the walk reaches src/a.rs:3 and the guard fails".to_owned();
@@ -1409,59 +1626,69 @@ mod tests {
         };
         let long_title = "package-check discards cargo package's own failure and prints an unconstrained success line even when the listing step failed which hides packaging breakage from the merge gate".to_owned();
         let mechanism = "Makefile:220 runs `listing=$$(cargo package --list --allow-dirty --no-verify 2>/dev/null)` and never checks the exit".to_owned();
-        let finding = Finding::new(FindingDraft {
-            region: RegionId(0),
-            aspect: AspectId("error-paths".to_owned()),
-            title: long_title.clone(),
-            mechanism: mechanism.clone(),
-            claim: ClaimType::InDiff,
-            evidence: vec![Cite {
-                file: "src/a.rs".to_owned(),
-                line: 3,
-            }],
-            severity: Severity::Suggestion,
-            fix_hint: None,
-        });
-        let reports = [JudgeReport {
-            judge: "zai:glm-5.3".to_owned(),
-            failed: Vec::new(),
-            stats: Vec::new(),
-            regions: vec![RegionReport {
+        let over_long = |line: u32| {
+            Finding::new(FindingDraft {
                 region: RegionId(0),
-                note: "traced".to_owned(),
-                cells: vec![(
-                    AspectId("error-paths".to_owned()),
-                    CellVerdict::Defect(finding),
-                )],
-            }],
-        }];
-        let verdict = reconcile(
-            &reports,
-            &plan(),
-            &state(),
-            &OracleResults::default(),
-            &AspectRegistry::new(),
-            &authority,
-            &["zai:glm-5.3".to_owned()],
-            &crate::contracts::ToolEvidence::default(),
+                aspect: AspectId("error-paths".to_owned()),
+                title: long_title.clone(),
+                mechanism: mechanism.clone(),
+                claim: ClaimType::InDiff,
+                evidence: vec![Cite {
+                    file: "src/a.rs".to_owned(),
+                    line,
+                }],
+                severity: Severity::Suggestion,
+                fix_hint: None,
+            })
+        };
+        let run = |finding: &Finding, plan: &CoveragePlan| {
+            let reports = [report("zai:glm-5.3", vec![defect(finding)])];
+            reconcile(
+                &reports,
+                plan,
+                &state(),
+                &OracleResults::default(),
+                &AspectRegistry::new(),
+                &authority,
+                &["zai:glm-5.3".to_owned()],
+                &crate::contracts::ToolEvidence::default(),
+            )
+        };
+        let anchored = run(&over_long(3), &plan());
+        assert!(
+            anchored.dropped.is_empty(),
+            "the cosmetic title never destroys the finding: {:?}",
+            anchored.dropped
+        );
+        let kept = anchored
+            .solo
+            .first()
+            .ok_or("a repaired finding its evidence anchors in the region is kept")?;
+        assert!(
+            kept.finding.title.starts_with("Makefile:220 runs"),
+            "the repaired title is the mechanism's first clause: {:?}",
+            kept.finding.title
         );
         assert!(
-            verdict.dropped.is_empty(),
-            "the cosmetic title never destroys the finding: {:?}",
-            verdict.dropped
+            kept.finding.title.chars().count() <= 80,
+            "the repaired title fits the schema: {:?}",
+            kept.finding.title
         );
-        let lead = verdict.weak.first().ok_or("the repaired lead must exist")?;
+        assert_eq!(kept.finding.mechanism, mechanism);
+        assert_eq!(kept.finding.evidence.first().ok_or("cite")?.line, 3);
+        assert_eq!(kept.finding.severity, Severity::Suggestion);
+
+        let mut narrow = plan();
+        narrow.regions.first_mut().ok_or("region")?.end = 3;
+        let stray = run(&over_long(4), &narrow);
+        assert!(stray.dropped.is_empty(), "{:?}", stray.dropped);
+        let lead = stray
+            .weak
+            .first()
+            .ok_or("nothing anchors it in the region, so it stays a lead")?;
         assert_eq!(lead.reason, DropReason::MechanismCitesNoRegionLine);
         assert_eq!(lead.repaired.as_deref(), Some(long_title.as_str()));
-        assert!(
-            lead.finding.title.chars().count() <= 80,
-            "the repaired title fits the schema: {:?}",
-            lead.finding.title
-        );
-        assert_eq!(lead.finding.severity, Severity::Suggestion);
-        assert_eq!(lead.finding.mechanism, mechanism);
-        assert_eq!(lead.finding.evidence.first().ok_or("cite")?.line, 3);
-        assert_eq!(lead.judge, "zai:glm-5.3");
+        assert_eq!(lead.finding.evidence.first().ok_or("cite")?.line, 4);
         Ok(())
     }
 
@@ -1566,7 +1793,7 @@ mod tests {
                 cells: vec![
                     (
                         AspectId("tests".to_owned()),
-                        CellVerdict::Defect(entry(3, recorder)),
+                        CellVerdict::Defect(entry(2, recorder)),
                     ),
                     (
                         AspectId("tests".to_owned()),
@@ -1604,7 +1831,7 @@ mod tests {
             claim: ClaimType::InDiff,
             evidence: vec![Cite {
                 file: "src/a.rs".to_owned(),
-                line: 4,
+                line: 2,
             }],
             severity: Severity::Suggestion,
             fix_hint: None,
@@ -1619,7 +1846,7 @@ mod tests {
                 cells: vec![
                     (
                         AspectId("tests".to_owned()),
-                        CellVerdict::Defect(entry(3, recorder)),
+                        CellVerdict::Defect(entry(2, recorder)),
                     ),
                     (AspectId("tests".to_owned()), CellVerdict::Defect(distinct)),
                 ],
@@ -2946,6 +3173,7 @@ mod tests {
         let grounded = Finding::new(draft("Lock is dropped too early", 3, Severity::Warning));
         let mut loose = FindingDraft {
             mechanism: "the loop simply never terminates on its own".to_owned(),
+            evidence: Vec::new(),
             ..draft("Lock is dropped too early", 3, Severity::Warning)
         };
         loose.mechanism = "the loop simply never terminates on its own".to_owned();
