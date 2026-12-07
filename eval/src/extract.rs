@@ -21,6 +21,7 @@ pub struct Finding {
     pub line: u64,
     pub title: String,
     pub severity: Severity,
+    pub confirmed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +119,7 @@ fn parse_finding_line(line: &str) -> Option<Finding> {
         line: line_number,
         title,
         severity,
+        confirmed: true,
     })
 }
 
